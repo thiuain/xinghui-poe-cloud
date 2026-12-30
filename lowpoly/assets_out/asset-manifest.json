@@ -1,0 +1,475 @@
+{
+  "models": {
+    "slayer": {
+      "file": "hero_slayer.glb",
+      "bytes": 309184,
+      "tris": 4848,
+      "prims": 9,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "marauder": {
+      "file": "hero_marauder.glb",
+      "bytes": 306556,
+      "tris": 5035,
+      "prims": 9,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "ranger": {
+      "file": "hero_ranger.glb",
+      "bytes": 298744,
+      "tris": 4603,
+      "prims": 8,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "witch": {
+      "file": "hero_witch.glb",
+      "bytes": 310952,
+      "tris": 5031,
+      "prims": 10,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "templar": {
+      "file": "hero_templar.glb",
+      "bytes": 312524,
+      "tris": 4884,
+      "prims": 9,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "assassin": {
+      "file": "hero_assassin.glb",
+      "bytes": 293084,
+      "tris": 3863,
+      "prims": 8,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "skel_warrior": {
+      "file": "mob_skel_warrior.glb",
+      "bytes": 346988,
+      "tris": 6745,
+      "prims": 12,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "skel_mage": {
+      "file": "mob_skel_mage.glb",
+      "bytes": 323020,
+      "tris": 5944,
+      "prims": 10,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "skel_rogue": {
+      "file": "mob_skel_rogue.glb",
+      "bytes": 329212,
+      "tris": 5666,
+      "prims": 11,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "skel_minion": {
+      "file": "mob_skel_minion.glb",
+      "bytes": 321912,
+      "tris": 5595,
+      "prims": 10,
+      "clips": [
+        "1H_Melee_Attack_Slice_Diagonal",
+        "1H_Ranged_Shoot",
+        "2H_Melee_Attack_Chop",
+        "2H_Melee_Attack_Slice",
+        "2H_Melee_Attack_Spinning",
+        "2H_Melee_Idle",
+        "Cheer",
+        "Death_A",
+        "Dodge_Forward",
+        "Dualwield_Melee_Attack_Slice",
+        "Hit_A",
+        "Idle",
+        "Running_A",
+        "Spellcast_Raise",
+        "Spellcast_Shoot",
+        "Spellcasting",
+        "Walking_A"
+      ]
+    },
+    "creep": {
+      "file": "mob_creep.glb",
+      "bytes": 290148,
+      "tris": 4438,
+      "prims": 1,
+      "clips": [
+        "Bite_Action",
+        "Damage_Action",
+        "Death_Action",
+        "Idle1_Action",
+        "Punch_Action",
+        "Roar_Action",
+        "Walk1_Action"
+      ]
+    }
+  },
+  "props": {
+    "pillar": {
+      "file": "prop_pillar.glb",
+      "bytes": 7508,
+      "tris": 134,
+      "prims": 1,
+      "clips": []
+    },
+    "pillar_decorated": {
+      "file": "prop_pillar_decorated.glb",
+      "bytes": 18332,
+      "tris": 743,
+      "prims": 1,
+      "clips": []
+    },
+    "torch_mounted": {
+      "file": "prop_torch_mounted.glb",
+      "bytes": 9712,
+      "tris": 278,
+      "prims": 1,
+      "clips": []
+    },
+    "chest_gold": {
+      "file": "prop_chest_gold.glb",
+      "bytes": 31920,
+      "tris": 1560,
+      "prims": 2,
+      "clips": []
+    },
+    "barrel_large": {
+      "file": "prop_barrel_large.glb",
+      "bytes": 12792,
+      "tris": 561,
+      "prims": 1,
+      "clips": []
+    },
+    "crates_stacked": {
+      "file": "prop_crates_stacked.glb",
+      "bytes": 29872,
+      "tris": 1325,
+      "prims": 1,
+      "clips": []
+    },
+    "banner_patternA_red": {
+      "file": "prop_banner_patternA_red.glb",
+      "bytes": 7492,
+      "tris": 110,
+      "prims": 1,
+      "clips": []
+    },
+    "banner_blue": {
+      "file": "prop_banner_blue.glb",
+      "bytes": 7072,
+      "tris": 87,
+      "prims": 1,
+      "clips": []
+    },
+    "rubble_half": {
+      "file": "prop_rubble_half.glb",
+      "bytes": 11528,
+      "tris": 388,
+      "prims": 1,
+      "clips": []
+    },
+    "coin_stack_medium": {
+      "file": "prop_coin_stack_medium.glb",
+      "bytes": 20664,
+      "tris": 968,
+      "prims": 1,
+      "clips": []
+    }
+  },
+  "atlas": {
+    "file": "vfx-atlas.webp",
+    "bytes": 61506,
+    "tiles": {
+      "glow": [
+        0,
+        0.75,
+        0.2,
+        0.25
+      ],
+      "flare": [
+        0.2,
+        0.75,
+        0.2,
+        0.25
+      ],
+      "spark": [
+        0.4,
+        0.75,
+        0.2,
+        0.25
+      ],
+      "trace": [
+        0.6,
+        0.75,
+        0.2,
+        0.25
+      ],
+      "flame": [
+        0.8,
+        0.75,
+        0.2,
+        0.25
+      ],
+      "flame2": [
+        0,
+        0.5,
+        0.2,
+        0.25
+      ],
+      "fire": [
+        0.2,
+        0.5,
+        0.2,
+        0.25
+      ],
+      "smoke": [
+        0.4,
+        0.5,
+        0.2,
+        0.25
+      ],
+      "smoke2": [
+        0.6,
+        0.5,
+        0.2,
+        0.25
+      ],
+      "muzzle": [
+        0.8,
+        0.5,
+        0.2,
+        0.25
+      ],
+      "slash": [
+        0,
+        0.25,
+        0.2,
+        0.25
+      ],
+      "slash2": [
+        0.2,
+        0.25,
+        0.2,
+        0.25
+      ],
+      "magic": [
+        0.4,
+        0.25,
+        0.2,
+        0.25
+      ],
+      "magic2": [
+        0.6,
+        0.25,
+        0.2,
+        0.25
+      ],
+      "twirl": [
+        0.8,
+        0.25,
+        0.2,
+        0.25
+      ],
+      "twirl2": [
+        0,
+        0,
+        0.2,
+        0.25
+      ],
+      "star": [
+        0.2,
+        0,
+        0.2,
+        0.25
+      ],
+      "star2": [
+        0.4,
+        0,
+        0.2,
+        0.25
+      ],
+      "circle": [
+        0.6,
+        0,
+        0.2,
+        0.25
+      ],
+      "symbol": [
+        0.8,
+        0,
+        0.2,
+        0.25
+      ]
+    },
+    "cols": 5,
+    "rows": 4,
+    "cell": 128
+  },
+  "bundle": {
+    "rawBytes": 3661561,
+    "deflatedBytes": 1415278,
+    "b64Chars": 1887179
+  }
+}
