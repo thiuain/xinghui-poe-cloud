@@ -5,6 +5,7 @@ import {
   normalizeItemSockets, itemReqText, itemReqMissingText, itemArchLabel, isItemReqMet,
   collectItemSocketGroups, collectEquippedSocketGroups, talentCostToReach, isTalentLit
 } from "./lp-poe-data.js";
+import { computeTagResonance, skillMatchesResonance } from "./lp-poe-auto.js";
 
 export function esc(s) {
   return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -118,522 +119,436 @@ export function socketDotsHtml(it, deps, big = false) {
 
 /* ================= 吃鸡式战术装备面板（左：装备栏 · 中：物品栏背包 · 右：详情与镶嵌台） ================= */
 export function renderEquipHubHtml(ctx) {
-  const {
-    player, s, SLOTS, RARITY, SKILL_MAP, SUPPORT_MAP, deps, hub, rarityColor, affName
-  } = ctx;
+  const { player, s, SLOTS, RARITY, SKILL_MAP, SUPPORT_MAP, deps, hub } = ctx;
   const attrs = { str: s.str, dex: s.dex, int: s.int };
-  const wc = player.equip.weapon && isItemReqMet(player.equip.weapon, attrs)
-    ? (player.equip.weapon.wtype || "sword") : null;
+  const curWeaponType = ctx.curWeaponType || null;
+  const curWtLabel = curWeaponType && WEAPON_TYPES[curWeaponType] ? WEAPON_TYPES[curWeaponType].name : "空手";
+  const wtCol = curWeaponType && WEAPON_TYPES[curWeaponType] ? WEAPON_TYPES[curWeaponType].color : "#c8b28a";
 
-  // 解析当前选中的物品
-  let selIt = null, selWhere = hub.selWhere || "equip", selKey = hub.selKey || "weapon";
+  // 当前选中物品
+  const selWhere = hub.selWhere || "equip";
+  let selIt = null, selKey = hub.selKey;
   if (selWhere === "equip") {
-    selIt = player.equip[selKey] || player.equip.weapon || Object.values(player.equip).find(Boolean) || null;
-    if (!selIt || selIt !== player.equip[selKey]) {
-      selKey = selIt ? Object.keys(player.equip).find(k => player.equip[k] === selIt) : "weapon";
-      selWhere = "equip";
-    }
+    selKey = SLOTS[selKey] ? selKey : "weapon";
+    selIt = player.equip[selKey] || null;
+    selKey = selIt ? selIt.slot || selKey : selKey;
   } else {
-    selIt = player.inv.find(x => x.uid === selKey) || player.inv[0] || null;
-    if (!selIt && player.equip.weapon) { selIt = player.equip.weapon; selWhere = "equip"; selKey = "weapon"; }
+    selIt = player.inv.find(x => x && String(x.uid) === String(hub.selKey)) || null;
+    selKey = selIt ? selIt.uid : hub.selKey;
   }
 
-  let h = "";
-  // 顶部标题栏（大号金边深色 ✕ 关闭钮，绝不叠在浅色底上）
-  h += `<div class="poeHubHead">
-    <div>
-      <div class="poeHubTitle">🛡 战术装备台 <span class="poeHubSub">角色装备 · 背包物品栏 · 宝石孔镶嵌</span></div>
-      <div class="poeHubHintLine">点击左侧穿戴部位可卸下或镶嵌 · 点击背包物品查看属性与镶嵌 · 快捷键 <b>I</b> / <b>C</b> 开关，<b>Esc</b> 或右上角 <b>✕</b> 关闭</div>
+  let h = `<div class="poeHubHead">
+    <div class="poeHubHeadL">
+      <span class="poeHubTitle">装备 · 镶嵌</span>
+      <span class="poeGoldPill">◈ ${player.gold || 0}</span>
+      ${(player.points || 0) > 0 ? `<span class="poePtPill">属性点 ${player.points}</span>` : ""}
     </div>
     <div class="poeHubHeadR">
-      <span class="poeGoldPill">💰 ${player.gold || 0} 金</span>
-      ${player.points > 0 ? `<span class="poePtPill">属性点 +${player.points}</span>` : ""}
-      <button type="button" class="closeX poeCloseX" id="invCloseX" data-close="invPanel" title="关闭装备界面（Esc）" aria-label="关闭">✕</button>
+      <button type="button" class="poeBtn gold sm" data-poe-auto="equip" title="自动穿上背包里数值与词缀最优且属性达标的装备，宝石自动无损迁移">⚡ 一键配装</button>
+      <button type="button" id="invCloseX" class="closeX poeCloseX" data-close="invPanel" title="关闭">✕</button>
     </div>
   </div>`;
-
-  if (hub.msg) h += `<div class="poeHubMsg ${hub.msgErr ? "err" : ""}">${esc(hub.msg)}</div>`;
+  if (hub.msg) h += `<div class="poeHubMsg${hub.msgErr ? " err" : ""}">${esc(hub.msg)}</div>`;
 
   h += `<div class="poeHubGrid">`;
 
-  /* ---------- 左栏：装备栏（穿在身上） ---------- */
-  h += `<div class="poeCol poeColEquip">
-    <div class="poeColHead"><span>⚔ 装备栏（穿在身上）</span><small>7 部位</small></div>
-    <div id="equipRow" class="poeDoll">`;
-
-  const dollPos = {
-    helm: [1, 1], amulet: [3, 1],
-    weapon: [1, 2], chest: [3, 2],
-    gloves: [1, 3], ring: [3, 3],
-    boots: [2, 4]
+  // ---------- 左列：3D 纸娃娃（4×3 严丝合缝网格，中央 2×2 立绘，无空格） ----------
+  h += `<section class="poeCol poeColEquip">`;
+  h += `<div class="poeColHead"><span>已装备 <small>点击查看</small></span><span class="poeWtBadge" style="color:${wtCol};border-color:${wtCol}">手持：${esc(curWtLabel)}</span></div>`;
+  h += `<div class="poeDoll">`;
+  // 中央 2×2 立绘
+  h += `<div class="poeDollCell poeAvatarCell" style="grid-column:2 / span 2;grid-row:1 / span 2" data-poe-x="openauto" title="当前角色形象">
+    <div class="poeAvatarImgBox">${ctx.portrait ? `<img class="poeAvatarImg" src="${ctx.portrait}" alt="角色">` : `<div class="poeAvatarFallback">${esc(ctx.clsIco || "⚔️")}</div>`}</div>
+    <div class="poeAvatarCap">Lv.${player.level || 1} · ${esc(curWtLabel)}</div>
+  </div>`;
+  const posMap = {
+    helm: [1, 1], amulet: [4, 1],
+    weapon: [1, 2], chest: [4, 2],
+    gloves: [1, 3], boots: [2, 3], ring: [3, 3]
   };
-  for (const slot of ["helm", "weapon", "gloves", "boots", "chest", "amulet", "ring"]) {
-    const [gx, gy] = dollPos[slot];
-    const it = player.equip[slot];
-    const sInfo = SLOTS[slot] || { name: slot };
-    const rc = it ? rarityColor(it) : "#3c485e";
-    const fail = it && !isItemReqMet(it, attrs);
-    const sel = selWhere === "equip" && selKey === slot;
-    const wLabel = it && slot === "weapon" ? `<span class="poeCellWT">${(WEAPON_TYPES[it.wtype || "sword"] || WEAPON_TYPES.sword).name}</span>` : "";
-    h += `<div class="poeDollCell ${sel ? "sel" : ""} ${fail ? "reqFail" : ""}" style="grid-column:${gx};grid-row:${gy}" data-poe-hub="selEquip:${slot}" title="${sInfo.name}${it ? "：" + esc(it.name) : "（空）"}">
-      <div class="poeCellTop"><span>${sInfo.name}</span>${wLabel}</div>
-      <div class="poeCellBox ${it ? "" : "empty"}" style="border-color:${it ? rc : "#33405a"};${it ? `box-shadow:inset 0 0 14px ${rc}22` : ""}">
-        ${it ? itemIconSvgHtml(it, sInfo.ico, 42) : slotSilhouetteSvg(slot, 34)}
-        ${it ? `<span class="poeIlv">${it.ilvl || 1}</span>` : ""}
-        ${fail ? `<span class="poeFailBadge" title="${esc(itemReqMissingText(it, attrs))}">需求不足</span>` : ""}
-      </div>
-      ${socketDotsHtml(it, deps)}
-    </div>`;
-  }
-
-  // 中间纸娃娃角色剪影块（跨 3 行）
-  const clsIco = (ctx.clsIco || "⚔️");
-  h += `<div class="poeAvatarBox" style="grid-column:2;grid-row:1 / span 3">
-    <svg viewBox="0 0 80 130" width="80" height="122" style="display:block">
-      <defs><radialGradient id="avGlow" cx="50%" cy="40%" r="55%"><stop offset="0%" stop-color="#ffd86a" stop-opacity=".32"/><stop offset="100%" stop-color="#ffd86a" stop-opacity="0"/></radialGradient></defs>
-      <ellipse cx="40" cy="62" rx="38" ry="56" fill="url(#avGlow)"/>
-      <circle cx="40" cy="27" r="14" fill="#2c3850" stroke="#d8b468" stroke-width="1.6"/>
-      <path d="M22 48 Q40 40 58 48 L62 86 L50 86 L48 118 L33 118 L30 86 L18 86Z" fill="#2c3850" stroke="#d8b468" stroke-width="1.6"/>
-      <text x="40" y="76" text-anchor="middle" font-size="22">${clsIco}</text>
-    </svg>
-    <div class="poeAvLv">Lv.${player.level} ${wc ? "持" + WEAPON_TYPES[wc].name : "空手/普攻"}</div>
-  </div>`;
-
-  // 第 4 行两侧放镶嵌统计
-  let sockSkillN = 0, sockSupN = 0, sockFreeN = 0;
-  for (const k in player.equip) {
+  for (const k of Object.keys(SLOTS)) {
+    if (!posMap[k]) continue;
+    const [gc, gr] = posMap[k];
     const it = player.equip[k];
-    if (!it || it.isGem || !Array.isArray(it.sockets)) continue;
-    for (const g of it.sockets) {
-      if (!g) sockFreeN++;
-      else if (g.gemKind === "skill") sockSkillN++;
-      else if (g.gemKind === "sup") sockSupN++;
-    }
-  }
-  h += `<div class="poeMiniStatCard" style="grid-column:1;grid-row:4"><b>${sockSkillN}</b><span>身上主动石</span></div>`;
-  h += `<div class="poeMiniStatCard" style="grid-column:3;grid-row:4"><b>${sockSupN}</b><span>身上辅助石</span></div>`;
-  h += `</div>`; // #equipRow
-
-  // 精简属性与加点
-  const addBtn = k => player.points > 0 ? `<button type="button" class="poePlusBtn" data-poe-hub="addstat:${k}" title="消耗 1 点属性点 +1（剩余 ${player.points} 点）">+1</button>` : `<span class="poePlusDis">+1</span>`;
-  h += `<div class="poeAttrBox">
-    <div class="poeAttrRow"><span>力量 <small>近战/力装</small></span><b>${s.str}</b>${addBtn("str")}</div>
-    <div class="poeAttrRow"><span>敏捷 <small>弓匕/敏装</small></span><b>${s.dex}</b>${addBtn("dex")}</div>
-    <div class="poeAttrRow"><span>体能 <small>生命护甲</small></span><b>${s.vit}</b>${addBtn("vit")}</div>
-    <div class="poeAttrRow"><span>智慧 <small>法术/智装</small></span><b>${s.int}</b>${addBtn("int")}</div>
-  </div>
-  <div class="poeQuickStats">
-    <span>生命 <b>${Math.round(player.hp)}/${s.maxhp}</b></span><span>护盾 <b style="color:#7ce8ff">${Math.round(player.shield || 0)}/${s.es}</b></span>
-    <span>伤害 <b>${Math.round(s.dmg || 0)}</b></span><span>暴击 <b>${(s.crit || 0).toFixed ? (s.crit || 0).toFixed(0) : (s.crit || 0)}%</b></span>
-  </div>`;
-
-  h += `<div class="poeModeBox">
-    <div>技能栏模式：<b style="color:${player._gearDriven ? "#8ef0a8" : "#ffd86a"}">${player._gearDriven ? "装备孔位驱动" : "手动/预设自由搭配"}</b></div>
-    <div class="poeMiniNote">在身上装备孔里镶入或取下主动技能石，技能栏会自动按装备孔刷新；也可按 <b>K</b> 在技能界面自由调配与改键。</div>
-  </div>`;
-  h += `</div>`; // left col
-
-  /* ---------- 中栏：物品栏（背包格子） ---------- */
-  const filt = hub.filter || "all";
-  const bagItems = [];
-  for (let i = 0; i < player.inv.length; i++) {
-    const it = player.inv[i];
-    if (filt === "equip" && it.isGem) continue;
-    if (filt === "gem" && !it.isGem) continue;
-    bagItems.push({ it, idx: i });
-  }
-  h += `<div class="poeCol poeColBag">
-    <div class="poeColHead"><span>🎒 物品栏（背包 ${player.inv.length}/20）</span><small>${sockFreeN} 个身上空孔可镶</small></div>
-    <div class="poeBagTools">
-      ${[["all", "全部"], ["equip", "装备"], ["gem", "宝石"]].map(([k, lb]) => `<button type="button" class="poeToolBtn ${filt === k ? "on" : ""}" data-poe-hub="filter:${k}">${lb}</button>`).join("")}
-      <span style="flex:1"></span>
-      <button type="button" class="poeToolBtn" data-poe-hub="sortbag">整理</button>
-    </div>
-    <div id="invGrid" class="poeBagGrid">`;
-  for (let i = 0; i < 20; i++) {
-    const entry = bagItems[i]; // 过滤时紧凑显示在对应格子
-    const it = entry ? entry.it : null;
-    const sel = it && selWhere === "bag" && selIt && it.uid === selIt.uid;
-    if (!it) {
-      h += `<div class="poeSlot empty" aria-hidden="true"><span class="poeEmptyDot"></span></div>`;
-      continue;
-    }
-    const rc = rarityColor(it);
-    const icon = it.isGem
-      ? itemIconSvgHtml(it, it.gemKind === "sup" ? "辅" : "技", 38)
-      : itemIconSvgHtml(it, SLOTS[it.slot] ? SLOTS[it.slot].ico : "✦", 38);
-    h += `<div class="slot poeSlot ${it.isGem ? "gemCell" : "equipCell"} ${sel ? "sel" : ""}" style="border-color:${sel ? "#ffd86a" : rc};${sel ? "box-shadow:0 0 0 2px rgba(255,216,106,.35),inset 0 0 12px rgba(255,216,106,.14)" : ""}" data-poe-hub="selBag:${it.uid}" data-uid="${it.uid}" title="${esc(it.name)}">
-      ${icon}
-      ${!it.isGem ? socketDotsHtml(it, deps) : `<span class="poeGemTag">${it.gemKind === "skill" ? "主动" : "辅助"}</span>`}
-      ${!it.isGem ? `<span class="poeIlv">${it.ilvl || 1}</span>` : ""}
+    const sel = selWhere === "equip" && String(hub.selKey) === k;
+    const fail = !!(it && it._reqFail);
+    const icoHtml = it ? itemIconSvgHtml(it, SLOTS[k].ico, 36) : slotSilhouetteSvg(k, 30);
+    h += `<div class="poeDollCell ${it ? "filled" : "empty"} ${sel ? "sel" : ""} ${fail ? "reqFail" : ""}" style="grid-column:${gc};grid-row:${gr}" data-poe-hub="selEquip:${k}" title="${esc(it ? it.name : SLOTS[k].name)}">
+      <span class="poeSlotPos">${esc(SLOTS[k].name)}</span>
+      ${fail ? `<span class="poeFailBadge">属性不足</span>` : ""}
+      <div class="poeCellIcoBox">${icoHtml}</div>
+      <div class="poeCellName">${it ? esc(it.name.replace(/ 技能石$/, "")) : "空"}</div>
+      ${it && !it.isGem ? `<div class="poeCellSocks">${socketDotsHtml(it, deps)}</div>` : ""}
     </div>`;
   }
-  h += `</div>`; // #invGrid
-  h += `<div class="poeBagFoot">
-    <div class="poeBagSellRow">
-      <button type="button" class="poeToolBtn" data-poe-hub="sellrar:0">卖白装</button>
-      <button type="button" class="poeToolBtn" data-poe-hub="sellrar:1">卖蓝装</button>
-      <span class="poeMiniNote">（只卖装备，绝不出售技能石/辅助石）</span>
-    </div>
-    <div class="poeLegendRow">
-      <span><i class="sd" style="background:#ff8066"></i>主动技能石孔</span>
-      <span><i class="sd" style="background:#5be38a"></i>辅助石孔</span>
-      <span><i class="sd empty" style="display:inline-block"></i>空孔</span>
-    </div>
+  // 第 12 格：自动化开关快捷小卡（点亮即开关自动战斗）
+  const autoOn = !!(ctx.autoOn);
+  h += `<div class="poeDollCell poeAutoMiniCell ${autoOn ? "autoOn" : ""}" style="grid-column:4;grid-row:3" data-poe-auto="toggle" title="点击开启/关闭自动战斗">
+    <div class="poeAutoMiniIco">${autoOn ? "⚔️" : "🛡️"}</div>
+    <div class="poeCellName">${autoOn ? "自动·开" : "自动·关"}</div>
   </div>`;
-  h += `</div>`; // middle col
+  h += `</div>`; // poeDoll
 
-  /* ---------- 右栏：物品详情与镶嵌台 ---------- */
-  h += `<div class="poeCol poeColDetail"><div class="poeColHead"><span>🔍 详情与镶嵌工坊</span><small>${selIt ? (selWhere === "equip" ? "身上穿戴中" : "在背包") : "未选择"}</small></div>`;
-  if (!selIt) {
-    h += `<div class="poeDetailEmpty">点击左侧穿戴装备或中间背包物品查看详情。<br/>双击背包装备可直接穿戴；双击背包宝石可镶入当前有空孔的武器。</div>`;
-  } else {
-    h += detailCardHtml(ctx, selIt, selWhere, selKey, attrs, wc);
+  // 四维属性紧凑胶囊条
+  const stLabels = { str: "力量", dex: "敏捷", vit: "体能", int: "智慧" };
+  h += `<div class="poeAttrStrip">${["str", "dex", "vit", "int"].map(k =>
+    `<div class="poeAttrPill"><span class="poeAttrLb">${stLabels[k]}</span><b>${s[k]}</b>${(player.points || 0) > 0 ? `<button type="button" class="poePlusBtn" data-poe-hub="addstat:${k}" title="加 1 点${stLabels[k]}">+</button>` : ""}</div>`
+  ).join("")}</div>`;
+  const esTxt = (s.es || 0) > 0 ? ` · 盾 ${Math.round(s.es)}` : "";
+  h += `<div class="poeQuickLine">生命 ${Math.round(s.maxhp)}${esTxt} · 伤害 ${Math.round(s.dmg)} · 暴击 ${s.crit.toFixed(1)}% · 护甲 ${Math.round(s.armor || 0)}</div>`;
+  h += `</section>`;
+
+  // ---------- 中列：背包（正方形格子 5×4） ----------
+  const filter = hub.filter || "all";
+  const allBag = (player.inv || []).slice().sort((a, b) => {
+    if (a.isGem !== b.isGem) return a.isGem ? 1 : -1;
+    if ((b.rar || 0) !== (a.rar || 0)) return (b.rar || 0) - (a.rar || 0);
+    return (b.gold || 0) - (a.gold || 0);
+  });
+  const shown = allBag.filter(it => filter === "all" ? true : filter === "equip" ? !it.isGem : it.isGem);
+  const bagGems = (player.inv || []).filter(x => x && x.isGem).length;
+  h += `<section class="poeCol poeColBag">`;
+  h += `<div class="poeColHead"><span>背包 <small>${player.inv.length}/20 格 · 宝石 ${bagGems} 颗</small></span>
+    <div class="poeBagTools">
+      <button type="button" class="poeToolBtn ${filter === "all" ? "on" : ""}" data-poe-hub="filter:all">全部</button>
+      <button type="button" class="poeToolBtn ${filter === "equip" ? "on" : ""}" data-poe-hub="filter:equip">装备</button>
+      <button type="button" class="poeToolBtn ${filter === "gem" ? "on" : ""}" data-poe-hub="filter:gem">宝石</button>
+      <button type="button" class="poeToolBtn" data-poe-hub="sortbag">整理</button>
+    </div></div>`;
+  h += `<div class="poeBagGrid">`;
+  for (const it of shown) {
+    const sel = selWhere === "bag" && String(hub.selKey) === String(it.uid);
+    const rc = it.isGem ? (it.gemKind === "sup" ? "#4e8a5e" : "#8a6a3a") : rarityColorFn(ctx, it);
+    const subTag = it.isGem ? (it.gemKind === "sup" ? "辅" : "技") : "";
+    h += `<div class="poeSlot ${it.isGem ? "gemCell" : "equipCell"} ${sel ? "sel" : ""}" style="border-color:${sel ? "#e8c16a" : rc}" data-poe-hub="selBag:${it.uid}" title="${esc(it.name)}（双击直接穿上）">
+      ${itemIconSvgHtml(it, it.isGem ? subTag : (SLOTS[it.slot] ? SLOTS[it.slot].ico : "✦"), 38)}
+      ${it.isGem ? `<span class="poeGemCorner ${it.gemKind}">${subTag}</span>` : `<span class="poeBagSocketMini">${it.sockets ? it.sockets.map(g => `<i class="${g ? (g.gemKind === "skill" ? "sk" : "sp") : ""}"></i>`).join("") : ""}</span>`}
+      ${!it.isGem && it._reqFail ? `<span class="poeBagReqDot" title="属性不足"></span>` : ""}
+    </div>`;
   }
-  h += `</div>`; // right col
+  if (filter === "all") {
+    const pad = Math.max(0, 20 - shown.length);
+    for (let i = 0; i < pad; i++) h += `<div class="poeSlot empty"></div>`;
+  }
+  h += `</div>`; // poeBagGrid
+  h += `<div class="poeBagFoot"><span>点选后看下方详情 · 双击穿上</span><div class="poeBagSellRow">
+    <button type="button" class="poeToolBtn" data-poe-hub="sellrar:0" title="出售背包内全部白装">卖白</button>
+    <button type="button" class="poeToolBtn" data-poe-hub="sellrar:1" title="出售背包内全部蓝装">卖蓝</button>
+  </div></div>`;
+  h += `</section>`;
 
-  h += `</div>`; // .poeHubGrid
+  // ---------- 详情列（纸娃娃之后、背包之前？DOM 保持装备→背包→详情，移动端用 CSS order 调整） ----------
+  h += `<section class="poeCol poeColDetail">${detailCardHtml(ctx, selIt, selWhere, selKey, attrs, curWeaponType)}</section>`;
+  h += `</div>`; // poeHubGrid
   return h;
 }
 
+function fmtAffLine(ctx, a) {
+  if (ctx.fmtAff) return ctx.fmtAff(a);
+  return `${a.k} +${a.v}`;
+}
+
 function detailCardHtml(ctx, it, where, key, attrs, curWeaponType) {
-  const { player, SLOTS, RARITY, SKILL_MAP, SUPPORT_MAP, deps, affName } = ctx;
-  const rc = it.isGem ? (it.gemKind === "sup" ? "#5be38a" : "#6ad8ff") : rarityColorFn(ctx, it);
+  const { player, SLOTS, SKILL_MAP, SUPPORT_MAP, deps } = ctx;
+  if (!it) {
+    return `<div class="poeDetailCard"><div class="poeDetailEmpty">点上方装备位或背包物品查看属性与宝石孔<br><small>点击装备上的「+ 空孔」可直接镶入背包里的宝石</small></div></div>`;
+  }
+  const rc = it.isGem ? (it.gemKind === "sup" ? "#5be38a" : "#e8c16a") : rarityColorFn(ctx, it);
+  const curWtName = curWeaponType && WEAPON_TYPES[curWeaponType] ? WEAPON_TYPES[curWeaponType].name : "无";
   let h = `<div class="poeDetailCard">`;
   h += `<div class="poeDetTitleRow">
-    <div class="poeDetIcon" style="border-color:${rc}">${it.isGem
-      ? itemIconSvgHtml(it, it.gemKind === "sup" ? "辅" : "技", 44)
-      : itemIconSvgHtml(it, SLOTS[it.slot] ? SLOTS[it.slot].ico : "✦", 44)}</div>
+    <div class="poeDetIcon" style="border-color:${rc}">${itemIconSvgHtml(it, it.isGem ? (it.gemKind === "sup" ? "辅" : "技") : (SLOTS[it.slot] ? SLOTS[it.slot].ico : "✦"), 44)}</div>
     <div style="flex:1;min-width:0">
       <div class="poeDetName" style="color:${rc}">${esc(it.name)}</div>
       <div class="poeDetSub">${it.isGem
-        ? (it.gemKind === "skill" ? "主动技能石 · 镶入装备孔学习" : "辅助技能石 · 被动连携强化")
-        : `${itemArchLabel(it)} · ${SLOTS[it.slot] ? SLOTS[it.slot].name : it.slot} · ilvl ${it.ilvl || 1}`}</div>
+        ? (it.gemKind === "skill" ? "主动技能石 · 任意职业可学" : "辅助技能石 · 被动强化")
+        : `${itemArchLabel(it)} · ${SLOTS[it.slot] ? SLOTS[it.slot].name : it.slot}`}</div>
     </div>
   </div>`;
 
   if (it.isGem) {
     if (it.gemKind === "skill") {
-      const sk = SKILL_MAP[it.skillId];
-      const wtLabel = skillWeaponLabel(it.skillId);
       const okW = canSkillUseWeapon(it.skillId, curWeaponType);
-      h += `<div class="poeDetDesc" style="color:#d8e4ff">${sk ? esc(sk.desc) : ""}</div>`;
-      h += `<div class="poeReqBox">
-        <div>技能类型：<b>主动技能石</b>（任何职业都能镶嵌学习，无职业锁）</div>
-        <div>释放武器需求：<b style="color:#ffd86a">${esc(skillWeaponFullLabel(it.skillId))}</b></div>
-        <div style="color:${okW ? "#7ef0a8" : "#ff8a70"}">${okW
-          ? `✓ 当前武器（${curWeaponType ? WEAPON_TYPES[curWeaponType].name : "无"}）可以直接释放`
-          : `✗ 当前手持${curWeaponType ? WEAPON_TYPES[curWeaponType].full : "无"}——可以学会镶嵌，但需换用【${wtLabel}】才能释放`}</div>
-      </div>`;
+      const sk = SKILL_MAP[it.skillId];
+      h += `<div class="poeGemInfoLine"><span>需武器：<b style="color:#f0d18a">${esc(skillWeaponLabel(it.skillId))}</b></span><span class="${okW ? "ok" : "bad"}">${okW ? `✓ 当前${esc(curWtName)}可用` : `✗ 当前${esc(curWtName)}不可用`}</span></div>`;
+      if (sk && sk.desc) h += `<div class="poeDetDesc">${esc(sk.desc)}</div>`;
     } else {
       const sp = SUPPORT_MAP[it.supId];
-      h += `<div class="poeDetDesc" style="color:#c8f0d4">${sp ? esc(sp.desc) : ""}</div>`;
-      h += `<div class="poeReqBox"><div>作用方式：<b>被动加成 / 机制改造</b>，镶在同一件装备上自动辅助兼容的主动技能</div><div>蓝耗倍率：<b>×${sp ? sp.mpMul : 1}</b></div></div>`;
+      h += `<div class="poeGemInfoLine"><span>蓝耗倍率 <b>×${sp ? sp.mpMul : 1}</b></span><span>连携至同槽/同装主动</span></div>`;
+      if (sp && sp.desc) h += `<div class="poeDetDesc">${esc(sp.desc)}</div>`;
     }
-    // 镶嵌操作区：镶到身上哪件装备？
-    h += `<div class="poeBenchBox"><div class="poeBenchTitle">选择要镶入的装备（优先填入选中孔或第一个空孔）</div>`;
-    const eqOrder = ["weapon", "chest", "helm", "gloves", "boots", "ring", "amulet"];
-    for (const ek of eqOrder) {
-      const eIt = player.equip[ek];
-      if (!eIt || eIt.isGem) continue;
-      normalizeItemSockets(eIt, deps);
-      const freeIdx = eIt.sockets.findIndex(g => !g);
-      const sNm = SLOTS[ek].name;
-      if (freeIdx < 0) {
-        const canDrill = eIt.sockets.length < (eIt.maxSockets || 1);
-        h += `<div class="poeEmbedRow"><span class="poeEmbedEqName">${sNm} · ${esc(eIt.name)}</span><span class="poeEmbedFull">孔已满${canDrill ? "" : "（满孔上限）"}</span></div>`;
-        continue;
+    // 推荐镶嵌目标：优先有兼容主动技能的装备（辅助石不会镶嵌失败），其次其他有空孔的装备
+    const targets = (ctx.recommendTargets ? ctx.recommendTargets(it) : []);
+    h += `<div class="poeBenchBox"><div class="poeBenchTitle">镶入身上装备空孔（点击即镶）</div>`;
+    if (!targets.length) h += `<div class="poeMiniNote">身上装备没有可用空孔了。可在下方背包或装备详情里点「开孔」，或开启自动配装。</div>`;
+    else {
+      h += `<div class="poeEmbedGrid">`;
+      for (const t of targets) {
+        h += `<button type="button" class="poeEmbedBtn ${t.good ? "good" : ""}" data-poe-hub="embedbag:${it.uid}:equip:${t.key}:${t.idx}" title="镶入 ${esc(t.itemName)} 第 ${t.idx + 1} 孔">${esc(SLOTS[t.key].name)}·${esc(String(t.itemName).slice(0, 5))}<small>#${t.idx + 1}</small></button>`;
       }
-      const useIdx = (it.uid === ctx.hub.prefGemUid && ctx.hub.targetSockIdx >= 0 && eIt.sockets[ctx.hub.targetSockIdx] === null) ? ctx.hub.targetSockIdx : freeIdx;
-      h += `<button type="button" class="poeEmbedBtn" data-poe-hub="embedbag:${it.uid}:${ek}:${useIdx}">
-        镶入【${sNm}·${esc(eIt.name)}】第 ${useIdx + 1} 空孔 ${it.gemKind === "skill" ? "→ 学会此技能" : "→ 辅助连携"}
-      </button>`;
+      h += `</div>`;
     }
     h += `</div>`;
-    h += `<div class="poeDetBtns"><button type="button" class="poeBtn danger" data-poe-hub="sellbaguid:${it.uid}">出售（+${it.gold || 32} 金）</button></div>`;
-  } else {
-    // 装备详情
-    const met = isItemReqMet(it, attrs);
-    h += `<div class="poeReqBox">
-      <div>属性需求：${itemReqText(it)} ${met ? `<span style="color:#7ef0a8">✓ 达标</span>` : `<span style="color:#ff6a55">✗ 未达标</span>`}</div>`;
-    if (!met) h += `<div style="color:#ff8a70">${esc(itemReqMissingText(it, attrs))}（力量/敏捷/智慧可通过属性点与星盘提升）</div>`;
-    if (it.slot === "weapon") h += `<div>武器类型：<b style="color:${(WEAPON_TYPES[it.wtype || "sword"] || WEAPON_TYPES.sword).color}">${esc(itemArchLabel(it))}</b> · 基础伤害 <b>${it.dmg || 0}</b></div>`;
-    else if (it.armor) h += `<div>基础护甲：<b>${it.armor}</b></div>`;
+    h += `<div class="poeDetBtns">
+      ${where === "bag" ? `<button type="button" class="poeBtn danger sm" data-poe-hub="sellbaguid:${it.uid}">出售 +${it.gold || 32}金</button>` : ""}
+      <button type="button" class="poeBtn sm" data-poe-x="openbuildskill">去技能页配槽位</button>
+    </div>`;
     h += `</div>`;
-
-    if (it.aff && it.aff.length) {
-      h += `<div class="poeAffList">${it.aff.map(a => `<div>◆ ${esc(affName ? affName(a) : (a.k + " +" + a.v))}</div>`).join("")}</div>`;
-    } else h += `<div class="poeMiniNote" style="margin:4px 0">无额外词缀</div>`;
-    if (it.legTxt) h += `<div class="poeLegTxt">✦ ${esc(it.legTxt)}</div>`;
-
-    // 孔位镶嵌台（连珠线 + 圆孔 + 取下/镶入）
-    normalizeItemSockets(it, deps);
-    h += `<div class="poeBenchBox">
-      <div class="poeBenchTitle">宝石孔镶嵌台 <span class="poeMiniNote">（${it.sockets.length} / ${it.maxSockets || 1} 孔 · 有些装备天生无孔）</span></div>`;
-    if (!it.sockets.length) {
-      h += `<div class="poeMiniNote" style="color:#c8b28a;margin:4px 0">这件装备当前 <b>0 孔（无孔装备）</b>，不能镶嵌宝石。</div>`;
-      if (it.sockets.length < (it.maxSockets || 1)) {
-        h += `<button type="button" class="poeEmbedBtn" data-poe-hub="drill:${where}:${it.uid || key}">🔨 开孔打孔（50 金 → 获得第 1 个孔）</button>`;
-      }
-    } else {
-      const tIdx = (typeof ctx.hub.sockIdxIdx === "number") ? Math.max(0, Math.min(ctx.hub.sockIdxIdx, Math.max(0, it.sockets.length - 1))) : 0;
-      h += `<div class="poeSocketChain">`;
-      it.sockets.forEach((g, i) => {
-        const on = i === tIdx;
-        let inner = `<span class="poeSockPlus">+</span>`, col = on ? "#ffd86a" : "#7e8da8";
-        if (g) {
-          if (g.gemKind === "skill") {
-            const sk = SKILL_MAP[g.skillId];
-            inner = `<span style="color:${sk ? sk.color : "#6ad8ff"};font-size:15px;font-weight:800">${sk ? sk.ico : "技"}</span>`;
-            col = sk ? sk.color : "#6ad8ff";
-          } else {
-            const sp = SUPPORT_MAP[g.supId];
-            inner = `<span style="color:${sp ? sp.color : "#5be38a"};font-size:14px;font-weight:800">辅</span>`;
-            col = sp ? sp.color : "#5be38a";
-          }
-        }
-        h += `<div class="poeSockNodeWrap">
-          <button type="button" class="poeSocketCircle ${on ? "sel" : ""} ${g ? "filled" : ""}" style="border-color:${col};${on ? `box-shadow:0 0 0 3px rgba(255,216,106,.3),0 0 12px ${col}66` : ""}" data-poe-hub="sockpick:${i}" title="${g ? (g.gemKind === "skill" ? (SKILL_MAP[g.skillId] || {}).name : (SUPPORT_MAP[g.supId] || {}).name) : "空孔（点击选择）"}">${inner}</button>
-          <div class="poeSockNodeLb">${g ? (g.gemKind === "skill" ? ((SKILL_MAP[g.skillId] || {}).name || "技能").slice(0, 2) : ((SUPPORT_MAP[g.supId] || {}).name || "辅助").slice(0, 2)) : "空孔"}</div>
-        </div>`;
-        if (i < it.sockets.length - 1) h += `<div class="poeSockBridge"><i></i></div>`;
-      });
-      h += `</div><div class="poeMiniNote" style="margin:4px 0 6px">规则：同一件装备上的辅助石自动连给兼容的主动石（就近分配，每颗主动最多 2 颗辅助）。</div>`;
-
-      // 当前选中孔位操作
-      const curG = it.sockets[tIdx];
-      if (curG) {
-        const nm = curG.gemKind === "skill" ? (SKILL_MAP[curG.skillId] || {}).name : (SUPPORT_MAP[curG.supId] || {}).name;
-        h += `<div class="poeSockActionRow">
-          <span>第 ${tIdx + 1} 孔：<b style="color:${curG.gemKind === "skill" ? "#6ad8ff" : "#5be38a"}">${esc(nm || "宝石")}</b></span>
-          <button type="button" class="poeBtn sm" data-poe-hub="unsock:${where}:${key}:${tIdx}">取下回背包</button>
-        </div>`;
-      } else {
-        // 列出背包里的宝石可直接点镶进这个孔
-        const gems = player.inv.filter(g => g.isGem);
-        h += `<div class="poeMiniNote" style="margin:2px 0 4px">镶入背包宝石到 <b>第 ${tIdx + 1} 孔</b>（点击直接镶入）：</div>`;
-        if (!gems.length) h += `<div class="poeMiniNote" style="color:#7e8da8">背包里暂无宝石。击杀怪物会掉落技能石与辅助石，也可在【K · 技能】界面研习或购买。</div>`;
-        else {
-          h += `<div class="poeGemPickList">`;
-          for (const g of gems.slice(0, 10)) {
-            const gLabel = g.gemKind === "skill" ? (SKILL_MAP[g.skillId] || {}).name : (SUPPORT_MAP[g.supId] || {}).name;
-            const wcTag = g.gemKind === "skill" ? `<small>需${skillWeaponLabel(g.skillId)}</small>` : `<small>辅助</small>`;
-            h += `<button type="button" class="poeGemChip ${g.gemKind}" data-poe-hub="embedbag:${g.uid}:${where === "equip" ? ("equip:" + key) : ("bag:" + it.uid)}:${tIdx}" title="镶入当前这件装备的第 ${tIdx + 1} 孔">${esc(gLabel || "宝石")} ${wcTag}</button>`;
-          }
-          h += `</div>`;
-          // 注意：若当前装备在背包里（where === "bag"），不能直接镶在未穿戴装备上后立刻生效？——支持镶进背包装备，穿上时生效！
-        }
-      }
-      if (it.sockets.length < (it.maxSockets || 1)) {
-        h += `<button type="button" class="poeToolBtn" style="margin-top:6px" data-poe-hub="drill:${where}:${it.uid || key}">🔨 再开一个孔（50 金，上限 ${it.maxSockets}）</button>`;
-      }
-    }
-    h += `</div>`; // poeBenchBox
-
-    h += `<div class="poeDetBtns">`;
-    if (where === "equip") {
-      h += `<button type="button" class="poeBtn" data-poe-hub="unequip:${key}">卸下装备到背包</button>`;
-    } else {
-      const failDis = !met;
-      h += `<button type="button" class="poeBtn gold" data-poe-hub="equipbag:${it.uid}" style="${failDis ? "opacity:.6;border-color:#ff6a55" : ""}">穿上装备${failDis ? "（属性不足将失败）" : ""}</button>`;
-      h += `<button type="button" class="poeBtn danger" data-poe-hub="sellbaguid:${it.uid}">出售（+${it.gold || 5} 金）</button>`;
-    }
-    h += `</div>`;
+    return h;
   }
+
+  // 装备详情
+  const met = isItemReqMet(it, attrs);
+  h += `<div class="poeReqBox ${met ? "ok" : "bad"}">
+    <span>需求 ${itemReqText(it)}</span><span>${met ? "✓ 达标" : "✗ 未达标"}</span>
+    ${it.slot === "weapon" ? `<span class="poeReqRight">基础伤害 <b>${it.dmg || 0}</b></span>` : (it.armor ? `<span class="poeReqRight">护甲 <b>${it.armor}</b></span>` : "")}
+  </div>`;
+  if (!met) h += `<div class="poeReqMissing">${esc(itemReqMissingText(it, attrs))}</div>`;
+
+  if (it.aff && it.aff.length) {
+    h += `<div class="poeAffList">${it.aff.map(a => `<div>◆ ${esc(fmtAffLine(ctx, a))}</div>`).join("")}</div>`;
+  } else h += `<div class="poeMiniNote" style="margin:4px 0">无额外词缀</div>`;
+  if (it.legTxt) h += `<div class="poeLegTxt">✦ ${esc(it.legTxt)}</div>`;
+
+  normalizeItemSockets(it, deps);
+  const sockCount = it.sockets.length;
+  const maxS = it.maxSockets || 1;
+  h += `<div class="poeBenchBox"><div class="poeBenchTitle">宝石孔 <small>${sockCount}/${maxS}</small>
+    ${sockCount < maxS ? `<button type="button" class="poeToolBtn inline" data-poe-hub="drill:${where}:${it.uid || key}">🔨 开孔 50金</button>` : ""}
+  </div>`;
+  if (!sockCount) {
+    h += `<div class="poeMiniNote">无孔装备，点上方「开孔」获得第一个宝石孔。</div>`;
+  } else {
+    const tIdx = (typeof ctx.hub.sockIdxIdx === "number") ? Math.max(0, Math.min(ctx.hub.sockIdxIdx, sockCount - 1)) : 0;
+    h += `<div class="poeSocketChain">`;
+    it.sockets.forEach((g, i) => {
+      const on = i === tIdx;
+      let inner = `<span class="poeSockPlus">+</span>`, col = on ? "#e8c16a" : "#8a7a5c";
+      let lb = `空${i + 1}`;
+      if (g) {
+        if (g.gemKind === "skill") {
+          const sk = SKILL_MAP[g.skillId];
+          inner = `<span style="color:${sk ? sk.color : "#ffd86a"};font-size:15px;font-weight:800">${sk ? sk.ico : "技"}</span>`;
+          col = sk ? sk.color : "#6ad8ff";
+          lb = sk ? sk.name.slice(0, 2) : "技能";
+        } else {
+          const sp = SUPPORT_MAP[g.supId];
+          inner = `<span style="color:${sp ? sp.color : "#5be38a"};font-size:13px;font-weight:800">辅</span>`;
+          col = sp ? sp.color : "#5be38a";
+          lb = sp ? sp.name.slice(0, 2) : "辅助";
+        }
+      }
+      h += `<div class="poeSockNodeWrap">
+        <button type="button" class="poeSocketCircle ${on ? "sel" : ""} ${g ? "filled" : ""}" style="border-color:${col};${on ? "box-shadow:0 0 0 2px rgba(232,193,106,.35)" : ""}" data-poe-hub="sockpick:${i}" title="${g ? "已镶宝石（点选可取下）" : "空孔"}">${inner}</button>
+        <div class="poeSockNodeLb">${esc(lb)}</div>
+      </div>`;
+      if (i < it.sockets.length - 1) h += `<div class="poeSockBridge"><i></i></div>`;
+    });
+    h += `</div>`;
+
+    const curG = it.sockets[tIdx];
+    if (curG) {
+      const nm = curG.gemKind === "skill" ? (SKILL_MAP[curG.skillId] || {}).name : (SUPPORT_MAP[curG.supId] || {}).name;
+      h += `<div class="poeSockActionRow"><span class="poeMiniNote">选中孔 ${tIdx + 1}：${esc(nm || "宝石")}</span><button type="button" class="poeBtn sm" data-poe-hub="unsock:${where}:${key}:${tIdx}">取下回背包</button></div>`;
+    }
+    // 始终展示背包宝石快捷镶入（优先选中的空孔，否则第一个空孔）——保证有孔可镶时 embedbag 可用
+    const freeIdx = it.sockets[tIdx] === null ? tIdx : it.sockets.findIndex(g => !g);
+    const bagGems = (player.inv || []).filter(g => g && g.isGem).slice(0, 12);
+    if (bagGems.length && sockCount > 0) {
+      const destIdx = freeIdx >= 0 ? freeIdx : tIdx;
+      const destStr = where === "equip" ? ("equip:" + key) : ("bag:" + it.uid);
+      h += `<div class="poeMiniNote" style="margin:6px 0 3px">点宝石镶入${freeIdx >= 0 ? `第 ${destIdx + 1} 空孔` : "空孔（先腾孔）"}：</div>`;
+      h += `<div class="poeGemPickList">`;
+      for (const g of bagGems) {
+        const nm = g.gemKind === "skill" ? (SKILL_MAP[g.skillId] || {}).name : (SUPPORT_MAP[g.supId] || {}).name;
+        h += `<button type="button" class="poeGemChip ${g.gemKind}" ${freeIdx >= 0 ? `data-poe-hub="embedbag:${g.uid}:${destStr}:${destIdx}"` : `data-poe-hub="sockpick:${tIdx}"`} title="${esc(nm || "")}">${esc(nm || "宝石")}</button>`;
+      }
+      h += `</div>`;
+    }
+  }
+  h += `</div>`; // poeBenchBox
+
+  h += `<div class="poeDetBtns">`;
+  if (where === "equip") {
+    h += `<button type="button" class="poeBtn" data-poe-hub="unequip:${key}">卸下</button>`;
+  } else {
+    h += `<button type="button" class="poeBtn gold" data-poe-hub="equipbag:${it.uid}">穿上装备${met ? "" : "（属性不足）"}</button>`;
+    h += `<button type="button" class="poeBtn danger" data-poe-hub="sellbaguid:${it.uid}">卖 +${it.gold || 5}金</button>`;
+  }
+  h += `</div>`;
   h += `</div>`;
   return h;
 }
+
 function rarityColorFn(ctx, it) {
   return ctx.rarityColor(it);
 }
 
 /* ================= 独立技能界面（技能页：8 槽卡片 + 武器需求 + 快捷键绑定 + 20 主动石 + 14 辅助石） ================= */
 export function renderPoeSkillsPageHtml(ctx) {
-  const {
-    player, s, SKILL_DEFS, SUPPORT_DEFS, SKILL_MAP, SUPPORT_MAP, SKILL_ICO_TAG,
-    buildSelectedSlot, buildSupportSocket, inputsForAction, inputLabel, actionDisplayName,
-    supDefAllowCheck, calcSkillSpec, stats, skillGemHtml, tagLabel
-  } = ctx;
-  const curWeaponType = ctx.currentWeaponType;
-  const selSl = player.slots[buildSelectedSlot] || { skill: null, sup: [null, null], on: false };
-  const selSk = selSl.skill ? SKILL_MAP[selSl.skill] : null;
-  const curSocketSup = selSl.sup[buildSupportSocket];
-  const ui = ctx.uiState || {};
+  const { player, s, SLOTS = {}, SKILL_DEFS, SUPPORT_DEFS, SKILL_MAP, SUPPORT_MAP, skillGemHtml, buildSelectedSlot, buildSupportSocket, inputsForAction, inputLabel, supDefAllowCheck, calcSkillSpec, currentWeaponType } = ctx;
+  const curWt = currentWeaponType;
+  const curWtName = curWt && WEAPON_TYPES[curWt] ? WEAPON_TYPES[curWt].name : "空手";
   const sandboxOn = player._poeSandboxGems !== false;
+  const tab = ctx.skillLibTab === "sup" ? "sup" : "active";
+  const selIdx = Math.max(0, Math.min(7, buildSelectedSlot || 0));
+  const selSl = player.slots[selIdx] || { skill: null, sup: [null, null], on: false };
+  const selSk = selSl.skill ? SKILL_MAP[selSl.skill] : null;
+  const selSpec = selSk ? calcSkillSpec(selIdx) : null;
+  const res = computeTagResonance(player, SKILL_MAP, SUPPORT_MAP, ctx.talentMap || null);
 
-  // 统计每个技能石在身上的镶嵌数和背包持有数
-  const ownedBagSkill = {}, equippedSkill = {}, ownedBagSup = {};
-  for (const it of player.inv) {
-    if (!it || !it.isGem) continue;
-    if (it.gemKind === "skill") ownedBagSkill[it.skillId] = (ownedBagSkill[it.skillId] || 0) + 1;
-    else ownedBagSup[it.supId] = (ownedBagSup[it.supId] || 0) + 1;
-  }
-  const slotToEquip = {};
-  const gearGroups = ctx.gearGroups || [];
-  if (player._gearDriven) {
-    for (let i = 0; i < gearGroups.length && i < 8; i++) {
-      const g = gearGroups[i];
-      if (g.skill && SKILL_MAP[g.skill]) equippedSkill[g.skill] = (equippedSkill[g.skill] || 0) + 1;
-      slotToEquip[i] = { itemName: g.itemName, equipKey: g.equipKey };
-    }
-  } else {
-    // 即便处于手动模式也统计身上镶嵌数供展示
-    for (const k in player.equip) {
-      const it = player.equip[k];
-      if (!it || !Array.isArray(it.sockets)) continue;
-      for (const g of it.sockets) if (g && g.gemKind === "skill") equippedSkill[g.skillId] = (equippedSkill[g.skillId] || 0) + 1;
-    }
-  }
+  let h = toastBar(ctx);
 
-  let h = "";
-  h += `<div class="poeSkillBanner">
-    <div class="poeSkillBannerL">
-      <b>💎 技能石镶嵌体系（PoE 式）：</b>技能来自<b>主动技能石</b>，镶进装备孔即可学习，<b>无职业锁</b>（任何职业可学任何技能）；
-      <b>武器决定能否释放</b>（弓专属技能必须持弓）。<b>辅助石</b>提供被动加成，镶在同一件装备上自动连给主动技能。
-    </div>
-    <div class="poeSkillBannerR">
-      <span class="poeChip ${player._gearDriven ? "green" : "gold"}">${player._gearDriven ? "装备孔驱动中" : "手动/预设搭配中"}</span>
-      <button type="button" class="bpBtn sm ${sandboxOn ? "gold" : ""}" data-poe-x="togglesandbox" title="开启：点未拥有的技能宝石免费研习并镶入装备空孔；关闭：未拥有的技能需花 50 金购买或打怪掉落">研习模式：${sandboxOn ? "开" : "关（硬核掉落/金币）"}</button>
-      <button type="button" class="bpBtn sm" data-poe-x="openhub">🛡 打开装备镶嵌台（I）</button>
-    </div>
+  // 顶部一行：当前武器 + 驱动方式 + 研习/装备台入口
+  h += `<div class="poeSkillTopBar">
+    <span class="poeChip gold" title="技能释放由当前手持武器类型决定">武器：${esc(curWtName)}</span>
+    <span class="poeChip ${player._gearDriven ? "blue" : "orange"}">${player._gearDriven ? "装备孔同步中" : "手动配技模式"}</span>
+    <span class="poeTopSpacer"></span>
+    <button type="button" class="poeChipBtn ${sandboxOn ? "on" : ""}" data-poe-x="togglesandbox" title="开启后可在下方直接研习任意技能石/辅助石；关闭后仅限已拥有宝石或50金购买">研习${sandboxOn ? "开" : "关"}</button>
+    <button type="button" class="poeChipBtn" data-poe-x="openhub">去镶嵌装备孔</button>
   </div>`;
 
-  h += `<div class="poeTargetRow">
-    <span class="bpMiniNote">从宝石库镶入时的目标装备：</span>
-    ${[["auto", "自动选空孔"], ["weapon", "武器"], ["chest", "胸甲"], ["helm", "头盔"], ["gloves", "手套"], ["boots", "靴子"]].map(([k, lb]) =>
-      `<button type="button" class="bpBtn sm ${(ui.targetEq || "auto") === k ? "gold" : ""}" data-poe-x="picktarget" data-tgt="${k}">${lb}</button>`).join("")}
-    <span class="bpMiniNote">当前手持武器：<b style="color:#ffd86a">${curWeaponType ? WEAPON_TYPES[curWeaponType].full : "无（或属性不足未生效）"}</b></span>
+  // 手动构筑收益细条（手动上限 > 自动下限 的直观展示）
+  h += `<div class="poeManualStrip">
+    <span>手动施法 <b class="goldTxt">+18%伤/+5%暴</b></span>
+    <span class="poeResNow" style="color:${res.tier ? res.color : "#a49372"}">${res.ico} 共鸣：${res.tier ? `${esc(res.bestName)}·${res.tierLabel}(+${Math.round(res.dmg * 100)}%伤)` : `${esc(res.bestName)} ${res.score}点`}</span>
   </div>`;
 
-  h += toastBar(ctx);
+  // 一键助手小条（不占 HUD）
+  h += `<div class="poeQuickRow">
+    <button type="button" class="bpBtn sm" data-poe-auto="skills">⚡ 一键配技</button>
+    <button type="button" class="bpBtn sm" data-poe-auto="talents">✦ 一键天赋</button>
+    <button type="button" class="bpBtn gold sm" data-poe-auto="full">🔥 一键全托管</button>
+  </div>`;
 
-  h += `<div class="skillsLayout poeSkillsLayout">`; // 左 8 槽 / 右 宝石库
-  h += `<div class="slotList">`;
-
+  // 第一阶段：8 槽紧凑小卡（恰好 8 个 [data-slotcard]）
+  h += `<div class="poeSlotGrid8">`;
   for (let i = 0; i < 8; i++) {
-    const sl = player.slots[i] || { skill: null, sup: [null, null], on: false };
+    const sl = player.slots[i] || { skill: null, sup: [] };
     const sk = sl.skill ? SKILL_MAP[sl.skill] : null;
-    const isSel = buildSelectedSlot === i;
-    const isAura = sk && sk.tags.includes("aura");
-    const wt = sk ? skillWtypesOf(sk) : ["any"];
-    const wOk = sk ? canSkillUseWeapon(sk, curWeaponType) : true;
-    const wBadge = sk
-      ? `<span class="poeChip ${wt.includes("any") ? "blue" : "orange"}" title="释放此技能所需武器类型">武器：${esc(skillWeaponLabel(sk))}</span>
-         <span class="poeChip ${wOk ? "green" : "red"}">${wOk ? "✓ 当前可释放" : "✗ 武器不符"}</span>`
-      : `<span class="poeChip dim">空槽 · 镶入技能石</span>`;
-    const keys = inputsForAction(i, player).map(k => inputLabel(k));
-    const keyTxt = keys.length ? keys.join(" / ") : `<span style="color:#ff8a70">未绑键</span>`;
-
-    const supGem = (idx) => {
-      const sid = sl.sup[idx];
-      const selCls = (isSel && buildSupportSocket === idx) ? " socketPickSel" : "";
-      if (sid && SUPPORT_MAP[sid]) {
-        return `<span data-socketpick="${idx}" data-slot="${i}" title="选择辅助孔 ${idx + 1}（当前：${esc(SUPPORT_MAP[sid].name)}）" class="socketWrap${selCls}" style="display:inline-flex">${skillGemHtml(SUPPORT_MAP[sid].color, SUPPORT_MAP[sid].ico, true)}</span>`;
-      }
-      return `<span data-socketpick="${idx}" data-slot="${i}" class="socketEmpty${selCls}" title="空辅助孔：点击后到右侧选辅助石镶嵌">+</span>`;
-    };
-
-    h += `<div class="slotCard poeSlotCard${isSel ? " sel" : ""}${isAura && sl.on ? " auraOnCard" : ""}${sk && !wOk ? " wMismatch" : ""}" data-slotcard="${i}">
-      <div class="scIdx">${i + 1}</div>
-      ${sk ? skillGemHtml(sk.color, sk.ico) : `<span class="gemHex poeEmptyHex"><span class="glyph">+</span></span>`}
-      <div class="scMain">
-        <div class="scNameRow">
-          <span class="scName" style="${sk ? "color:" + sk.color : "color:#8c9ab8"}">${sk ? sk.name : `空技能槽 ${i + 1}`}</span>
-          ${sk ? sk.tags.slice(0, 2).map(t => `<span class="scTag">${esc(SKILL_ICO_TAG(t))}</span>`).join("") : ""}
-          ${isAura && sl.on ? `<span class="scTag" style="color:#ffd86a;border-color:#ffd86a">光环中</span>` : ""}
-        </div>
-        <div class="poeWTLine">${wBadge}</div>
-        <div class="scSupRow">
-          <span class="bpMiniNote">辅助：</span>${supGem(0)}${supGem(1)}
-          ${sl.sup[0] || sl.sup[1] ? `<span class="bpMiniNote" style="color:#8ee8a0">${sl.sup.filter(Boolean).map(id => SUPPORT_MAP[id].short).join("+")}</span>` : `<span class="bpMiniNote">未连辅助</span>`}
-          ${slotToEquip[i] ? `<span class="poeChip dim" title="该技能来自身上装备孔">孔：${esc(String(slotToEquip[i].itemName).slice(0, 5))}</span>` : ""}
-        </div>
-      </div>
-      <div class="scBtns">
-        <span class="scKeyPill" title="当前绑定快捷键">${keyTxt}</span>
-        <div style="display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end">
-          <button type="button" class="bpBtn sm" data-act="rebind" data-target="${i}" title="自由改绑键盘键或鼠标键">改键</button>
-          <button type="button" class="bpBtn sm" data-act="quickmouse" data-target="${i}" data-mouse="MouseRight" title="绑定到鼠标右键">右键</button>
-          ${isAura ? `<button type="button" class="bpBtn sm ${sl.on ? "danger" : "gold"}" data-act="aura" data-slot="${i}">${sl.on ? "关" : "开"}</button>` : ""}
-        </div>
-      </div>
+    const sel = i === selIdx;
+    const wOk = sk ? canSkillUseWeapon(sk, curWt) : true;
+    const binds = inputsForAction(i, player);
+    const keyLb = binds.length ? inputLabel(binds[0]) : "未绑";
+    const sups = (sl.sup || []).filter(Boolean);
+    h += `<div class="slotCard poeSlotCard poeMiniSlot ${sel ? "sel" : ""} ${!wOk ? "wMismatch" : ""}" data-slotcard="${i}" title="点击选择槽位 ${i + 1}">
+      <div class="poeMsTop"><span class="poeMsIdx">${i + 1}</span><span class="poeMsKey">${esc(keyLb.length > 3 ? keyLb.replace("鼠标", "") : keyLb)}</span></div>
+      <div class="poeMsIcon">${sk ? skillGemHtml(sk.color, sk.ico) : `<span class="poeEmptyIco">◇</span>`}</div>
+      <div class="poeMsName">${sk ? esc(sk.name) : "空槽"}</div>
+      <div class="poeMsSupRow">${sk && sk.tags.includes("aura") ? `<span class="poeAuraMini ${sl.on ? "on" : ""}">${sl.on ? "光环·开" : "光环·关"}</span>` : (sups.length ? sups.map(sid => `<i class="poeSupDotMini" title="${esc((SUPPORT_MAP[sid] || {}).name || "")}"></i>`).join("") : `<span class="poeMsNoSup">${sk ? (wOk ? "" : "武器不符") : ""}</span>`)}</div>
     </div>`;
   }
+  h += `</div>`; // poeSlotGrid8
 
-  h += `</div><div>`; // 右栏开始
-  h += `<div class="pickerBox"><div class="bpSectionTitle" style="margin-top:0">主动技能石库（${SKILL_DEFS.length} 种 · 无职业锁 · 武器定释放）
-    <span style="font-size:11px;color:#9ab0d8">点技能：优先镶入装备空孔并学习</span></div>`;
-  h += `<div class="gemGrid poeSkillGemGrid">`;
-  for (const sk of SKILL_DEFS) {
-    const on = selSl.skill === sk.id;
-    const bagN = ownedBagSkill[sk.id] || 0, eqN = equippedSkill[sk.id] || 0;
-    const wOk = canSkillUseWeapon(sk, curWeaponType);
-    const wtTxt = skillWeaponLabel(sk);
-    let statusTag;
-    if (eqN > 0) statusTag = `<span class="gTag" style="color:#8ef0a8">身上已镶${eqN > 1 ? "×" + eqN : ""}</span>`;
-    else if (bagN > 0) statusTag = `<span class="gTag" style="color:#6ad8ff">背包×${bagN}</span>`;
-    else if (sandboxOn) statusTag = `<span class="gTag" style="color:#ffd86a">研习镶入</span>`;
-    else statusTag = `<span class="gTag" style="color:#ffb86a">50金购入</span>`;
-    h += `<div class="gemItem poeGemCard${on ? " on" : ""}" data-gem="${sk.id}" data-tipkind="skill" title="${esc(skillWeaponFullLabel(sk))}｜${esc(sk.desc)}">
-      ${skillGemHtml(sk.color, sk.ico)}
-      <div class="poeGemCardTx">
-        <div class="gName">${sk.name} <span class="poeMiniWT ${wOk ? "" : "bad"}">${wOk ? "✓" : "武"}</span></div>
-        <div class="gTag">需：${esc(wtTxt)}</div>
-        ${statusTag}
-      </div>
-    </div>`;
-  }
-  h += `</div></div>`;
-
-  // 辅助宝石库
-  h += `<div class="pickerBox"><div class="bpSectionTitle" style="margin-top:0">辅助宝石库（${SUPPORT_DEFS.length} 颗 · 给技能被动加成/改机制）
-    <span style="font-size:11px;color:#8ee8a0">→ 连给槽位 ${buildSelectedSlot + 1}（辅助孔 ${buildSupportSocket + 1}）</span></div>`;
-  h += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap">
-    <span class="bpMiniNote">目标孔：</span>
-    <button type="button" class="bpBtn sm ${buildSupportSocket === 0 ? "gold" : ""}" data-set-socket="0">孔1${selSl.sup[0] ? ":" + SUPPORT_MAP[selSl.sup[0]].short : "(空)"}</button>
-    <button type="button" class="bpBtn sm ${buildSupportSocket === 1 ? "gold" : ""}" data-set-socket="1">孔2${selSl.sup[1] ? ":" + SUPPORT_MAP[selSl.sup[1]].short : "(空)"}</button>
-    ${curSocketSup ? `<button type="button" class="bpBtn sm danger" data-clear-sup="1">卸下【${SUPPORT_MAP[curSocketSup].name}】</button>` : ""}
+  // 第一阶段半：当前选中槽的操作条（辅助孔选择、快捷键改绑、数值一行）
+  const otherSup = selSl.sup[buildSupportSocket === 0 ? 1 : 0];
+  const curSocketSup = selSl.sup[buildSupportSocket];
+  const curBinds = inputsForAction(selIdx, player).map(k => inputLabel(k)).join("/") || "未绑定";
+  h += `<div class="poeSelBar">
+    <div class="poeSelLine">
+      <b class="poeSelTitle">槽 ${selIdx + 1} · ${selSk ? esc(selSk.name) : "空槽"}</b>
+      ${selSk ? `<span class="poeChip ${canSkillUseWeapon(selSk, curWt) ? "green" : "red"}">需${esc(skillWeaponLabel(selSk))}</span>` : ""}
+      <span class="poeSelKeyLabel">快捷键 ${esc(curBinds)}</span>
+      <button type="button" class="bpBtn sm" data-act="rebind" data-target="${selIdx}">改绑…</button>
+      <button type="button" class="bpBtn sm" data-act="quickmouse" data-target="${selIdx}" data-mouse="MouseLeft" title="绑定到鼠标左键">左键</button>
+      <button type="button" class="bpBtn sm" data-act="quickmouse" data-target="${selIdx}" data-mouse="MouseRight" title="绑定到鼠标右键">右键</button>
+      ${selSk && selSk.tags.includes("aura") ? `<button type="button" class="bpBtn sm gold" data-act="aura" data-slot="${selIdx}">${selSl.on ? "关光环" : "开光环"}</button>` : ""}
+    </div>
+    <div class="poeSelLine">
+      <span class="poeMiniNote">辅助连携孔（点选要装/改哪孔）：</span>
+      ${[0, 1].map(si => {
+        const sid = selSl.sup[si];
+        const sp = sid ? SUPPORT_MAP[sid] : null;
+        const selS = buildSupportSocket === si;
+        return `<button type="button" class="poeSupSockChip ${selS ? "sel" : ""} ${sid ? "filled" : ""}" data-socketpick="${si}" data-slot="${selIdx}">${si + 1}孔：${sp ? esc(sp.name) : "空"}</button>`;
+      }).join("")}
+      ${curSocketSup ? `<button type="button" class="bpBtn sm danger" data-clear-sup="${buildSupportSocket}">卸下</button>` : ""}
+    </div>
+    ${selSpec ? `<div class="poeSelSpecLine">${selSpec.isAura
+      ? `光环 · 保留 ${selSpec.reservePct}% 法力上限 · 对兼容技能常驻加成`
+      : `蓝耗 ${selSpec.mpCost} · CD ${selSpec.cd.toFixed(2)}s · 均伤 <b>${Math.round(selSpec.rawPerHit)}</b> · 暴击 ${selSpec.critChance.toFixed(1)}% · 范围 ${selSpec.aoeR.toFixed(1)}m${skillMatchesResonance(selSk.tags, res) ? ` · <span style="color:${res.color}">吃共鸣加成</span>` : ""}`}</div>`
+      : `<div class="poeSelSpecLine">点下方<b>主动技能石</b>装入此槽，再点<b>辅助孔</b>装被动辅助石。</div>`}
   </div>`;
-  h += `<div class="gemGrid poeSupGemGrid">`;
-  const otherSocketSup = selSl.sup[buildSupportSocket === 0 ? 1 : 0];
-  for (const sp of SUPPORT_DEFS) {
-    let reason = null;
-    if (!selSk) reason = "先选一颗主动技能";
-    else {
-      const r = supDefAllowCheck(sp, selSk, otherSocketSup);
-      if (r !== true) reason = r;
-    }
-    const on = curSocketSup === sp.id;
-    h += `<div class="gemItem poeGemCard${on ? " on" : ""}${reason ? " dis" : ""}" data-sup="${sp.id}" data-reason="${esc(reason || "")}" title="${esc(sp.desc)}">
-      ${skillGemHtml(sp.color, sp.ico, true)}
-      <div class="poeGemCardTx"><div class="gName">${sp.name}</div>
-      <div class="gTag">${reason ? `<span style="color:#ff9a80">${esc(String(reason).slice(0, 8))}</span>` : `蓝耗×${sp.mpMul}`}</div></div>
-    </div>`;
-  }
-  h += `</div><div class="bpMiniNote" style="margin-top:6px">辅助石是被动的技能强化（多重投射、穿透、连锁、附加元素、暴击时释放、受伤释放等）。当槽位来自装备孔时，辅助石会真实镶进同一件装备的空孔并自动连携。</div></div>`;
 
-  // 实战数值预览
-  h += `<div class="pickerBox" style="margin-bottom:0"><div class="bpSectionTitle" style="margin-top:0;color:#9fe0ff">槽位 ${buildSelectedSlot + 1} · 实时面板</div>`;
-  if (selSk) {
-    const sp = calcSkillSpec(buildSelectedSlot);
-    const wOk = canSkillUseWeapon(selSk, curWeaponType);
-    h += `<div class="bpMiniNote">${selSk.name} · 释放武器需求：<b style="color:${wOk ? "#8ef0a8" : "#ff8a70"}">${esc(skillWeaponLabel(selSk))}</b></div>`;
-    h += `<div class="specGrid">`;
-    h += `<div>蓝耗：<b>${sp.isAura ? "保留型" : sp.mpCost}</b></div><div>冷却：<b>${sp.isAura ? "开关型" : sp.cd.toFixed(2) + "s"}</b></div>`;
-    if (sp.isMinion) h += `<div>幽魂上限：<b>${sp.minionCap}</b></div><div>召唤倍率：<b>×${sp.minionDmgMul.toFixed(2)}</b></div>`;
-    else if (!sp.isAura && !selSk.tags.includes("buff")) {
-      h += `<div>均伤（未暴击）：<b>${Math.round(sp.rawPerHit)}</b></div><div>暴击：<b>${sp.critChance.toFixed(1)}% / ${sp.critMult.toFixed(2)}×</b></div>`;
-      if (sp.projCount) h += `<div>投射物数：<b>${sp.projCount}</b></div>`;
-      if (sp.aoeR) h += `<div>范围半径：<b>${sp.aoeR.toFixed(2)}</b></div>`;
+  // 第二阶段：宝石库 Tab（主动技能石 / 辅助石）——只渲染当前 Tab 网格，屏幕不再一屏塞 34 张卡
+  const activeCount = SKILL_DEFS.length, supCount = SUPPORT_DEFS.length;
+  h += `<div class="poeLibBar">
+    <div class="poeLibTabs">
+      <button type="button" class="poeLibTab ${tab === "active" ? "on" : ""}" data-poe-x="skilllibtab" data-libtab="active">主动技能石 (${activeCount})</button>
+      <button type="button" class="poeLibTab ${tab === "sup" ? "on" : ""}" data-poe-x="skilllibtab" data-libtab="sup">辅助石 (${supCount})</button>
+    </div>
+    <button type="button" class="poeToolBtn ${ctx.showHelp ? "on" : ""}" data-poe-x="skillhelp" title="规则说明">?</button>
+  </div>`;
+  if (ctx.showHelp) {
+    h += `<div class="poeHelpBox">主动技能石决定你会什么招式（释放受武器类型限制，不受职业限制）；辅助石被动连携强化技能（多重投射、连锁、穿透等）。<b>暴击时释放 CoC / 受伤时释放 CWDT</b> 等功能性触发机关适合手动围绕暴击/承伤精配。<br>目标孔装备栏可指定新技能石优先镶进哪件装备；本页「点宝石装槽」为<b>手动配技</b>（技能随时换，不随换装备而丢失，且自动绑定空闲快捷键）。</div>`;
+  }
+
+  // 目标镶嵌部位紧凑一行（仅当用户想看装备孔时展开在 details 内，保持界面干净）
+  h += `<div class="poeGemPoolWrap">`;
+  if (tab === "active") {
+    h += `<div class="gemGrid poeSkillGemGrid">`;
+    for (const sk of SKILL_DEFS) {
+      const wOk = canSkillUseWeapon(sk, curWt);
+      const inSlot = player.slots.some(x => x && x.skill === sk.id);
+      const wtLb = skillWeaponLabel(sk);
+      h += `<div class="gemItem poeGemCard ${inSlot ? "on" : ""} ${!wOk ? "wDim" : ""}" data-gem="${sk.id}" title="${esc(sk.desc || sk.name)}">
+        <div class="poeGemCardL">${skillGemHtml(sk.color, sk.ico, false)}</div>
+        <div class="poeGemCardTx">
+          <div class="gName">${esc(sk.name)} ${inSlot ? `<small class="poeInSlotTag">已装</small>` : ""}</div>
+          <div class="gTag"><span class="poeMiniWT ${wOk ? "" : "bad"}">${esc(wtLb)}</span> · ${sk.tags.map(t => (ctx.tagLabel ? ctx.tagLabel(t) : t)).slice(0, 2).join(" ")}</div>
+        </div>
+      </div>`;
     }
     h += `</div>`;
   } else {
-    h += `<div class="bpMiniNote" style="padding:8px 0;line-height:1.7">此槽位暂无技能。<br/>方式一：点右侧<b>主动技能石库</b>镶嵌学习（会自动绑快捷键）。<br/>方式二：打开【装备 I】把掉落/背包里的技能石镶进装备孔。<br/>方式三：在【职业·星盘】页一键装载预设。</div>`;
+    h += `<div class="gemGrid poeSupGemGrid">`;
+    for (const sp of SUPPORT_DEFS) {
+      let reason = null;
+      if (!selSk) reason = "先选主动技能";
+      else {
+        const r = supDefAllowCheck(sp, selSk, otherSup);
+        if (r !== true) reason = r;
+      }
+      const on = curSocketSup === sp.id;
+      h += `<div class="gemItem poeGemCard supCard ${on ? "on" : ""} ${reason ? "dis" : ""}" data-sup="${sp.id}" data-reason="${esc(reason || "")}" title="${esc(sp.desc || sp.name)}${reason ? "（当前不可用：" + esc(reason) + "）" : ""}">
+        <div class="poeGemCardL">${skillGemHtml(sp.color, sp.ico, true)}</div>
+        <div class="poeGemCardTx">
+          <div class="gName">${esc(sp.name)}</div>
+          <div class="gTag">${reason ? `<span class="poeReasonTxt">${esc(String(reason).slice(0, 10))}</span>` : `蓝耗×${sp.mpMul}`}</div>
+        </div>
+      </div>`;
+    }
+    h += `</div>`;
   }
   h += `</div>`;
 
-  h += `</div></div>`; // end 右列 + skillsLayout
+  // 进阶装备孔镶嵌（折叠收纳，默认不占屏）
+  const eqOrder = ["weapon", "chest", "helm", "gloves", "boots", "ring", "amulet"];
+  h += `<details class="poeAdvBox"><summary>高级：宝石镶入装备孔（装备驱动连携）· 当前目标：${POE_DATA_TARGET_LABEL(ctx.uiState ? ctx.uiState.targetEq : "auto", SLOTS)}</summary>`;
+  h += `<div class="poeTargetRow"><span class="poeMiniNote">新技能石优先镶入：</span>`;
+  h += `<button type="button" class="poeToolBtn ${(ctx.uiState ? ctx.uiState.targetEq : "auto") === "auto" ? "on" : ""}" data-poe-x="picktarget" data-tgt="auto">自动</button>`;
+  for (const ek of eqOrder) {
+    const on = (ctx.uiState ? ctx.uiState.targetEq : "auto") === ek;
+    h += `<button type="button" class="poeToolBtn ${on ? "on" : ""}" data-poe-x="picktarget" data-tgt="${ek}">${(SLOTS[ek] ? SLOTS[ek].name : ek)}</button>`;
+  }
+  h += `</div>`;
+  if (ctx.gearGroups && ctx.gearGroups.length) {
+    h += `<div class="poeMiniNote" style="margin-top:4px">装备孔已连携技能（点选切换槽位）：</div><div class="poeOwnedSkillRow">`;
+    ctx.gearGroups.slice(0, 8).forEach(g => {
+      const sk = SKILL_MAP[g.skill];
+      if (!sk) return;
+      const slIdx = player.slots.findIndex(x => x && x.skill === g.skill);
+      h += `<button type="button" class="poeToolBtn" data-poe-x="jumpgearslot" data-slot="${slIdx >= 0 ? slIdx : 0}">${sk.ico}${esc(sk.name)}<small>(${esc(g.itemName.slice(0, 4))})</small></button>`;
+    });
+    h += `</div>`;
+  }
+  h += `<div class="poeMiniNote" style="margin-top:4px">提示：在下方 Tab 点技能/辅助默认直接装到上方选中的槽位（手动配技）；若想像《流放之路》一样镶进装备孔，请点右侧「去镶嵌装备孔」打开装备台。</div>`;
+  h += `</details>`;
   return h;
+}
+function POE_DATA_TARGET_LABEL(t, SLOTS) {
+  if (t === "auto" || !t) return "自动";
+  return (SLOTS && SLOTS[t]) ? SLOTS[t].name : String(t);
 }
 
 function toastBar(ctx) {
@@ -702,6 +617,7 @@ export function renderPoeTalentSvgHtml(ctx) {
     const clsStr = "tnode" + (on ? " on" : "") + (c.ok ? " okable" : "") + (n.keystone ? " keystone" : "") + (n.fn ? " fnNode" : "") + (isStart ? " poeStartNode" : "") + (n.isMajor ? " isMajor" : "");
 
     s += `<g class="${clsStr}" data-tal="${n.id}">`;
+    s += `<circle class="hitC" cx="${n.x}" cy="${n.y}" r="${isStart || n.keystone ? 30 : 21}" fill="transparent" pointer-events="all"></circle>`;
     if (isStart) {
       const otherStart = !ownStart;
       s += `<circle class="startHalo" cx="${n.x}" cy="${n.y}" r="27" fill="${otherStart ? "rgba(20,28,46,.9)" : "rgba(54,40,16,.92)"}" stroke="${on ? col : "#475878"}" stroke-width="${ownStart ? 3.2 : 1.8}" ${otherStart ? 'stroke-dasharray="4 3"' : ""}/>`;

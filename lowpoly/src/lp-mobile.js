@@ -192,22 +192,25 @@ body.lp-mobile #buildTip, body.lp-mobile #tooltip { max-width: 88vw !important; 
 
   _mainSlotIndex() {
     const P = this.api.getPlayer();
-    if (!P) return 0;
+    if (!P) return -1;
+    const canUse = (sl) => !!(sl && sl.skill && (!this.api.canUseSkill || this.api.canUseSkill(sl.skill)));
     const binds = P.binds || {};
     for (const k of Object.keys(binds)) {
-      const v = binds[k];
-      if (typeof v === "number" && v >= 0 && v < 8) {
-        const bCode = k.startsWith("Mouse") ? k : k;
-        if (bCode === "MouseLeft") return v;
+      if (k === "MouseLeft") {
+        const v = binds[k];
+        if (typeof v === "number" && v >= 0 && v < 8 && canUse(P.slots[v])) return v;
       }
     }
-    // 找非光环的第一个主动技能槽
+    // 找武器匹配的非光环主动技能槽
     for (let i = 0; i < 8; i++) {
       const sl = P.slots && P.slots[i];
-      if (sl && sl.skill && !(sl.on)) return i;
-      if (sl && sl.skill) return i;
+      if (canUse(sl) && !(sl.on)) return i;
     }
-    return 0;
+    for (let i = 0; i < 8; i++) {
+      const sl = P.slots && P.slots[i];
+      if (canUse(sl)) return i;
+    }
+    return -1;
   },
 
   _setupButtons() {
@@ -215,7 +218,7 @@ body.lp-mobile #buildTip, body.lp-mobile #tooltip { max-width: 88vw !important; 
     if (this.isMobile) {
       const bc = document.getElementById("btnChar"), bi = document.getElementById("btnInv"), bb = document.getElementById("btnBuild");
       if (bc) bc.textContent = "装备";
-      if (bi) bi.textContent = "背包";
+      if (bi) bi.textContent = "装备";
       if (bb) bb.textContent = "技能";
     }
     const wrap = document.createElement("div");
@@ -233,7 +236,7 @@ body.lp-mobile #buildTip, body.lp-mobile #tooltip { max-width: 88vw !important; 
         if (this.api.getGameState() !== "play") return;
         const idx = this._mainSlotIndex(), pt = this._aimPoint();
         const P = this.api.getPlayer ? this.api.getPlayer() : null;
-        const sl = P && P.slots ? P.slots[idx] : null;
+        const sl = (idx >= 0 && P && P.slots) ? P.slots[idx] : null;
         if (sl && sl.skill) this.api.castSlot(idx, { held: true, tx: pt.x, ty: pt.y });
         else if (this.api.basicAttack) this.api.basicAttack(pt);
       };

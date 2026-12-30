@@ -10,6 +10,69 @@ export function applyPoePatches({ rep, repRange, readSrc }) {
 import * as POE_DATA from "./lp-poe-data.js";
 import * as POE_UI from "./lp-poe-ui.js";`);
 
+  rep('import {loadLPAssets, LP_ASSETS, MODEL_CFG, CLASS_MODEL_MAP, makeLPInstance, disposeLPInstance, lpPlay, lpTickRig, getPropGeo} from "./lp-assets.js";',
+`import {loadLPAssets, LP_ASSETS, MODEL_CFG, CLASS_MODEL_MAP, makeLPInstance, disposeLPInstance, lpPlay, lpTickRig, getPropGeo, syncHeroWeaponVisual, heroIdleSemanticForWeapon, renderHeroPortrait} from "./lp-assets.js";`);
+
+  /* 手持武器外观随当前装备武器类型同步 + 武器匹配动作 */
+  rep(`  wrap.userData.isLP=true;`,
+`  wrap.userData.isLP=true;
+  wrap.userData._wtypeCache=activeWeaponType();
+  syncHeroWeaponVisual(wrap, wrap.userData._wtypeCache, { clsId, shadow: LP_MOBILE.qualityMode==="high" });`);
+
+  rep(`    playerMesh.position.set(wx(player.x),0,wz(player.y));`,
+`    playerMesh.position.set(wx(player.x),0,wz(player.y));
+    if(playerMesh.userData.rig){const _cwt=activeWeaponType();if(playerMesh.userData._wtypeCache!==_cwt){playerMesh.userData._wtypeCache=_cwt;syncHeroWeaponVisual(playerMesh,_cwt,{clsId:player.cls,shadow:LP_MOBILE.qualityMode==="high"});}}`);
+
+  rep(`  player.atkT = 1 / s.atkSpd; player.atkAnim = 1;
+  player.face = Math.atan2(m.y - player.y, m.x - player.x);`,
+`  player.atkT = 1 / s.atkSpd; player.atkAnim = 1; player._castKind = "slash";
+  player.face = Math.atan2(m.y - player.y, m.x - player.x);`);
+
+  rep(`    const ck0=player._castKind||((player.cls==="ranger")?"bow":(player.cls==="witch"?"cast":"slash"));
+    let clipName=null;
+    if(ck0==="bow")clipName="1H_Ranged_Shoot";
+    else if(ck0==="raise")clipName="Spellcast_Raise";
+    else if(ck0==="slash"){
+      if(player.cls==="assassin")clipName="Dualwield_Melee_Attack_Slice";
+      else if(player.cls==="slayer"||player.cls==="marauder"){
+        PR.swingAlt=!PR.swingAlt;clipName=PR.swingAlt?"2H_Melee_Attack_Slice":"2H_Melee_Attack_Chop";
+      }else clipName="1H_Melee_Attack_Slice_Diagonal";
+    }else clipName="Spellcast_Shoot";
+    const act=clipName&&PR.actions[clipName];
+    const dur=act?act.getClip().duration:0.9;
+    const targetDur=ck0==="bow"?0.32:ck0==="raise"?0.52:0.36;
+    const ts=clamp(dur/targetDur,0.9,3.2);
+    lpPlay(playerMesh,ck0,0.07,true,ts,{clipKey:clipName||undefined,lockRatio:0.86});
+  }else if(player.atkAnim<=0.12)PR.atkLatch=false;
+  if(PR.lockT<=0)lpPlay(playerMesh,player.moving?"Run":"Idle",0.16,false,player.moving?1.28:1);`,
+`    const _wt=(typeof activeWeaponType==="function")?activeWeaponType():null;
+    const ck0=player._castKind||(_wt==="bow"?"bow":(_wt==="wand"||_wt==="staff"||player.cls==="witch"?"cast":"slash"));
+    let clipName=null, animTag=ck0;
+    if(ck0==="whirl")clipName="2H_Melee_Attack_Spinning";
+    else if(ck0==="bow"||_wt==="bow"&&ck0!=="cast"&&ck0!=="raise"){clipName="1H_Ranged_Shoot";animTag="bow";}
+    else if(ck0==="raise")clipName="Spellcast_Raise";
+    else if(_wt==="wand"||_wt==="staff"||ck0==="cast"){clipName="Spellcast_Shoot";animTag="cast";}
+    else if(_wt==="dagger"){clipName="Dualwield_Melee_Attack_Slice";animTag="slash";}
+    else if(_wt==="axe"||_wt==="mace"){
+      PR.swingAlt=!PR.swingAlt;clipName=PR.swingAlt?"2H_Melee_Attack_Slice":"2H_Melee_Attack_Chop";animTag="slash";
+    }else if(_wt==="sword"){clipName="1H_Melee_Attack_Slice_Diagonal";animTag="slash";}
+    else {
+      if(player.cls==="assassin")clipName="Dualwield_Melee_Attack_Slice";
+      else if(player.cls==="slayer"||player.cls==="marauder"){PR.swingAlt=!PR.swingAlt;clipName=PR.swingAlt?"2H_Melee_Attack_Slice":"2H_Melee_Attack_Chop";}
+      else clipName="1H_Melee_Attack_Slice_Diagonal";
+    }
+    const act=clipName&&PR.actions[clipName];
+    const dur=act?act.getClip().duration:0.9;
+    const targetDur=animTag==="bow"?0.32:animTag==="raise"?0.5:(_wt==="axe"||_wt==="mace"?0.4:0.35);
+    const ts=clamp(dur/targetDur,0.9,3.2);
+    lpPlay(playerMesh,animTag,0.07,true,ts,{clipKey:clipName||undefined,lockRatio:0.86});
+  }else if(player.atkAnim<=0.12)PR.atkLatch=false;
+  if(PR.lockT<=0){
+    const _iwt=(typeof activeWeaponType==="function")?activeWeaponType():null;
+    const _isem=player.moving?"Run":(typeof heroIdleSemanticForWeapon==="function"?heroIdleSemanticForWeapon(_iwt):"Idle");
+    lpPlay(playerMesh,_isem,0.16,false,player.moving?1.28:1);
+  }`);
+
   rep("</head>", '<style id="poeCss">\n' + POE_CSS + '\n</style>\n</head>');
 
   /* ============ 2. 主动技能定义扩展（PoE 技能石 + 武器类型） ============ */
@@ -745,6 +808,160 @@ POE_RUNTIME + `
         if (!key) return { ok: false, msg: "没有带空孔的装备" };
         return poeEmbedGem(a.gem, "equip", key, tIdx);
       },
-      talentLitCount: (p) => poeTalentLitCount(p || player)
+      talentLitCount: (p) => poeTalentLitCount(p || player),
+      renderPortrait: (cls, wt) => renderHeroPortrait(cls || (player && player.cls), wt !== undefined ? wt : activeWeaponType())
     },`);
+
+  /* ============ 19. 移动端自动化、手动共鸣加成、星盘触控、HUD 简化与统一金铜风 ============ */
+  rep('import * as POE_UI from "./lp-poe-ui.js";',
+`import * as POE_UI from "./lp-poe-ui.js";
+import * as POE_AUTO from "./lp-poe-auto.js";`);
+
+  rep(`    basicAttack:(pt)=>poePlayerBasicAttack(null,pt),`,
+`    basicAttack:(pt)=>poePlayerBasicAttack(null,pt),
+    canUseSkill:(skId)=>POE_DATA.canSkillUseWeapon(skId, activeWeaponType()),`);
+
+  // 手动精准施法加成 & 标签共鸣加成注入 calcSkillSpec（对相同 opts 与相同 tags 是共同乘子，不改比值类测试契约）
+  rep(`  const rawPerHit = s.dmg * (sk.dmgMul || 0) * supDmgMul * typeMul * elemTagMul * condMul * projPen;
+  const aoeR = (sk.aoe || sk.range || 2.4) * areaMul * s.aoeMul;
+  const castRange = sk.tags.includes("melee") ? Math.max(2, sk.range * areaMul) : (sk.range || 10);`,
+`  const rawPerHitBase = s.dmg * (sk.dmgMul || 0) * supDmgMul * typeMul * elemTagMul * condMul * projPen;
+  let _castBonus = { dmgMul: 1, critAdd: 0, areaMul: 1 };
+  try {
+    if (!isAura && typeof POE_AUTO !== "undefined") {
+      const _res = POE_AUTO.computeTagResonance(player, SKILL_MAP, SUPPORT_MAP, TALENT_MAP);
+      _castBonus = POE_AUTO.computeCastBonuses(opts, sk.tags, _res);
+    }
+  } catch (_e) {}
+  const rawPerHit = rawPerHitBase * _castBonus.dmgMul;
+  const areaMulEff = areaMul * (_castBonus.areaMul || 1);
+  critChance = Math.min(95, Math.max(0, critChance + (_castBonus.critAdd || 0)));
+  const aoeR = (sk.aoe || sk.range || 2.4) * areaMulEff * s.aoeMul;
+  const castRange = sk.tags.includes("melee") ? Math.max(2, sk.range * areaMulEff) : (sk.range || 10);`);
+  rep(`    aoeR, areaMul, castRange, critChance, critMult, addFire, addCold, echoCount, splash,`,
+      `    aoeR, areaMul: areaMulEff, castRange, critChance, critMult, addFire, addCold, echoCount, splash,`);
+
+  // 主循环：原生追击/普攻之前驱动自动战斗
+  rep(`  const s=stats();
+  if(player.target){`,
+`  const s=stats();
+  if (typeof poeAutoTick === "function") poeAutoTick(dt);
+  if(player.target){`);
+
+  // renderBuildPanel 同步给当前页容器加 .on 类（移动端/外部断言一致）
+  rep(`    if (pg) pg.style.display = (t === buildPanelTab) ? "block" : "none";`,
+      `    if (pg) { pg.style.display = (t === buildPanelTab) ? "block" : "none"; pg.classList.toggle("on", t === buildPanelTab); }`);
+
+  // 选中辅助连携孔时，下方宝石库自动切到辅助石列表
+  rep(`  if (socketBtn) {
+    buildSelectedSlot = +socketBtn.dataset.slot; buildSupportSocket = +socketBtn.dataset.socketpick; buildToastText = "";`,
+`  if (socketBtn) {
+    buildSelectedSlot = +socketBtn.dataset.slot; buildSupportSocket = +socketBtn.dataset.socketpick; buildToastText = "";
+    POE_SKILL_LIB_TAB = "sup"; POE_HUB.skillLibTab = "sup";`);
+
+  // 触屏禁用悬浮 tooltip（防止手指按住星点/宝石时弹出 tooltip 挡住半屏）
+  rep(`  document.addEventListener("pointerover", e => {
+    const t = e.target && e.target.closest ? e.target.closest("[data-tal]") : null;`,
+`  document.addEventListener("pointerover", e => {
+    if (e.pointerType === "touch") return;
+    const t = e.target && e.target.closest ? e.target.closest("[data-tal]") : null;`);
+
+  // 星盘点击：桌面单击直接点亮（保持原行为）；移动端两段式（首点看详情，再点一次同星点或点「点亮」按钮确认）
+  rep(`    if (t && $("buildPanel").style.display === "block") {
+      const id = t.dataset.tal;
+      const r = allocTalentBuild(id);`,
+`    if (t && $("buildPanel").style.display === "block") {
+      const id = t.dataset.tal;
+      if (document.body.classList.contains("lp-mobile")) {
+        if (POE_HUB.talSel === id && !POE_DATA.isTalentLit(id, player) && canAllocTalent(id, player).ok) {
+          const rr = allocTalentBuild(id);
+          if (rr && rr.ok) { setBuildToast("✦ 点亮星点【" + TALENT_MAP[id].name + "】", false); sfx("buff", 0.4); POE_HUB.talSel = id; }
+        } else {
+          POE_HUB.talSel = id;
+          hideBuildTip();
+        }
+        renderBuildPanel();
+        return;
+      }
+      const r = allocTalentBuild(id);`);
+
+  // 页签名称精简（保留 data-bptab 属性不变）
+  rep('<button class="bpTab" data-bptab="skills">技能与辅助</button>', '<button class="bpTab" data-bptab="skills">技能构筑</button>');
+  rep('<button class="bpTab" data-bptab="binds">键位绑定</button>', '<button class="bpTab" data-bptab="binds">改键</button>');
+  rep('<button class="bpTab" data-bptab="class">职业 · 流派 · 星盘</button>', '<button class="bpTab" data-bptab="class">星盘职业</button>');
+
+  // 职业/星盘页替换为星盘优先紧凑版（预设/职业精简，传奇试穿折叠）
+  repRange("function renderClassPageHtml() {", "function renderTalentSvgHtml() {",
+`function renderClassPageHtml() {
+  return renderPoeClassPageCompact();
+}
+
+`, "renderClassPageHtmlCompact");
+
+  // 键位页冗长说明收敛为简短一行，保留所有改绑控件与方案按钮
+  rep(`<div class="bpSectionTitle" style="margin-top:0">一键键位方案</div>`,
+      `<div class="bpSectionTitle" style="margin-top:0">一键键位方案 <span class="bpMiniNote">点任意槽位再按新键即可改绑；WASD / 系统键保留不占用。移动端推摇杆/按技能钮时自动战斗会让位。</span></div>`);
+
+  // 测试/调试钩子扩展
+  rep(`      renderPortrait: (cls, wt) => renderHeroPortrait(cls || (player && player.cls), wt !== undefined ? wt : activeWeaponType())`,
+`      renderPortrait: (cls, wt) => renderHeroPortrait(cls || (player && player.cls), wt !== undefined ? wt : activeWeaponType()),
+      autoRun: (kind) => poeRunOneKey(kind),
+      autoTick: (dt) => poeAutoTick(dt),
+      autoCfg: (patch) => { if (patch) { POE_AUTO_CFG = POE_AUTO.normalizeAutoCfg(Object.assign({}, POE_AUTO_CFG, patch)); poeSaveAutoCfg(); } poeAutoSyncDom(); return Object.assign({}, POE_AUTO_CFG); },
+      execAutoEquip: poeExecAutoEquip, execAutoSkills: poeExecAutoSkills, execAutoTalents: poeExecAutoTalents, execAutoStats: poeExecAutoStats,
+      magnetLoot: poeMagnetLoot, openAutoSheet: (open) => poeSetAutoSheet(open !== false)`);
+
+
+
+  /* ---- 20. 云服务器/无显卡软渲染与低画质真实降载（用户明确要求云机把画质拉低跑通功能） ---- */
+  rep(`  renderer.info.autoReset=false;
+  renderer.setPixelRatio(LP_MOBILE.qualityMode==="low"?Math.min(1.1,window.devicePixelRatio||1):Math.min(1.6,window.devicePixelRatio||1));`,
+`  renderer.info.autoReset=false;
+  try{
+    const _gl=renderer.getContext(),_dbg=_gl.getExtension("WEBGL_debug_renderer_info");
+    const _rname=String(_dbg?_gl.getParameter(_dbg.UNMASKED_RENDERER_WEBGL):"");
+    window.__softGL=/swiftshader|llvmpipe|software|basic render|llvm/i.test(_rname);
+    window.__glRendererName=_rname;
+  }catch(_e){window.__softGL=false;}
+  window.lpEffectivePixelRatio=function(hi){
+    const _pxq=+(QS.get("pxratio")||0);
+    if(_pxq>0.2&&_pxq<=2)return _pxq;
+    const dpr=window.devicePixelRatio||1;
+    if(window.__softGL)return hi?0.7:0.5;
+    return hi?Math.min(1.6,dpr):Math.min(1.0,Math.max(0.8,Math.min(1.1,dpr)));
+  };
+  window.lpApplyLowPostFx=function(hi){
+    FX.bloom=!!hi;if(fxState.bloomPass)fxState.bloomPass.enabled=!!hi;
+    FX.ao=!!(hi&&!LP_MOBILE.isMobile);if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
+    renderer.__directDraw=!hi||(!FX.bloom&&!FX.ao);
+  };
+  renderer.setPixelRatio(window.lpEffectivePixelRatio(LP_MOBILE.qualityMode==="high"));`)
+
+  rep(`function applyLPQuality(mode){
+  const hi=mode==="high";
+  renderer.setPixelRatio(hi?Math.min(1.6,window.devicePixelRatio||1):Math.min(1.1,window.devicePixelRatio||1));
+  renderer.setSize(VW,VH);composer.setSize(VW,VH);
+  renderer.shadowMap.enabled=hi;dirLight.castShadow=hi;
+  setFX("ao",hi&&!LP_MOBILE.isMobile);`,
+`function applyLPQuality(mode){
+  const hi=mode==="high";
+  renderer.setPixelRatio(window.lpEffectivePixelRatio(hi));
+  renderer.setSize(VW,VH);composer.setSize(VW,VH);
+  renderer.shadowMap.enabled=hi;dirLight.castShadow=hi;
+  setFX("ao",hi&&!LP_MOBILE.isMobile);
+  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(hi);`)
+
+  rep(`  if(LP_MOBILE.qualityMode==="low"){FX.ao=false;if(fxState.aoPass)fxState.aoPass.enabled=false;}`,
+`  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(LP_MOBILE.qualityMode==="high");
+  else if(LP_MOBILE.qualityMode==="low"){FX.ao=false;if(fxState.aoPass)fxState.aoPass.enabled=false;}`)
+
+  rep(`  renderer.info.reset();composer.render();window.__frameDrawStats={calls:renderer.info.render.calls,tris:renderer.info.render.triangles};`,
+`  renderer.info.reset();
+  if(renderer.__directDraw)renderer.render(scene,camera);else composer.render();
+  window.__frameDrawStats={calls:renderer.info.render.calls,tris:renderer.info.render.triangles};`)
+
+
+
+
+
 }

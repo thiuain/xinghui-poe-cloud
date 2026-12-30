@@ -20,6 +20,7 @@ export const LP_ASSETS = {
   stats: { models: 0, props: 0, rawBytes: 0, unpackMs: 0 }
 };
 
+if (typeof window !== "undefined") window.__LP_ASSETS = LP_ASSETS;
 export const MODEL_CFG = {
   slayer:       { h: 2.04, yaw: 0 },
   marauder:     { h: 2.14, yaw: 0 },
@@ -167,7 +168,7 @@ export async function loadLPAssets() {
     const clips = {};
     for (const c of gltf.animations) clips[c.name] = c;
     gltf.scene.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(gltf.scene, false);
+    const box = computeDequantBindBox(gltf.scene);
     const hRaw = Math.max(0.05, box.max.y - box.min.y);
     LP_ASSETS.models[key] = { key, gltf, clips, box: box.clone(), hRaw, minY: box.min.y };
     LP_ASSETS.norm[key] = { hRaw, minY: box.min.y };
@@ -190,6 +191,7 @@ export async function loadLPAssets() {
   }));
   LP_ASSETS.stats.props = Object.keys(LP_ASSETS.propGeos).length;
   LP_ASSETS.stats.unpackMs = +(performance.now() - t0).toFixed(1);
+  collectWeaponTemplates();
   LP_ASSETS.loaded = true;
   return LP_ASSETS;
 }
@@ -294,8 +296,45 @@ export function makeLPInstance(modelKey, opts = {}) {
   return wrap;
 }
 
+// KHR_mesh_quantization 去量化矩阵 Q_m：root 骨骼位于模型原点（B_root = I），其逆绑定矩阵 boneInv[root] 即该网格的纯缩放+平移去量化矩阵
+function getMeshDequantMatrix(sk) {
+  const out = new THREE.Matrix4();
+  if (!sk || !sk.boneInverses || !sk.boneInverses.length) return out;
+  let ri = sk.bones.findIndex(b => b && /^root$/i.test(b.name || ""));
+  if (ri < 0) ri = 0;
+  return out.copy(sk.boneInverses[ri]);
+}
+
+// 计算去量化后真实绑定姿态包围盒（修复量化顶点直接进 Box3 导致身高/贴地不准）
+function computeDequantBindBox(scene) {
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  const invScene = scene.matrixWorld.clone().invert();
+  scene.traverse(o => {
+    if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+    const pos = o.geometry.attributes.position;
+    const M = new THREE.Matrix4().multiplyMatrices(invScene, o.matrixWorld);
+    if (o.isSkinnedMesh) {
+      const Qm = getMeshDequantMatrix(o.skeleton);
+      for (let i = 0; i < pos.count; i++) {
+        v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(Qm).applyMatrix4(M);
+        box.expandByPoint(v);
+      }
+    } else {
+      for (let i = 0; i < pos.count; i++) {
+        v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(M);
+        box.expandByPoint(v);
+      }
+    }
+  });
+  if (box.isEmpty()) return new THREE.Box3().setFromObject(scene, true);
+  return box;
+}
+
 // 将共享同一材质的多个 SkinnedMesh 合并成 1 个 SkinnedMesh（骨骼按骨名重映射到该组参考骨架）
-// 几何体按 (asset, groupKey) 缓存一次，所有同模型实例共享 mergedGeo 与材质，各自持有 1 个 Skeleton（1 张骨纹理）
+// 关键：每块源网格的顶点先乘各自去量化矩阵 Q_m 还原到统一模型绑定空间，目标 boneInverses 乘 Q_0^-1 还原纯刚性逆绑定矩阵 B_k^-1
+// 数学恒等式：(B_k^-1 * Q_m) * v_raw 与 (B_k^-1) * (Q_m * v_raw) 完全等价，故合并后与原生未合并蒙皮每一帧完全一致，且保持 1 draw call
 function mergeSkinnedGroupsInPlace(inner, asset, castShadow) {
   const sms = [];
   inner.traverse(o => { if (o.isSkinnedMesh && !Array.isArray(o.material) && o.geometry && o.geometry.attributes.skinIndex) sms.push(o); });
@@ -317,6 +356,9 @@ function mergeSkinnedGroupsInPlace(inner, asset, castShadow) {
     if (!cached) {
       const masterBones = g0.skeleton.bones;
       const nameToIdx = new Map(masterBones.map((b, i) => [b.name, i]));
+      const Q0 = getMeshDequantMatrix(g0.skeleton);
+      const Q0Inv = Q0.clone().invert();
+      const rigidInverses = g0.skeleton.boneInverses.map(m => m.clone().multiply(Q0Inv));
       const geos = [];
       let ok = true;
       for (const sm of g.list) {
@@ -324,15 +366,24 @@ function mergeSkinnedGroupsInPlace(inner, asset, castShadow) {
         const pos = srcG.attributes.position;
         const si = srcG.attributes.skinIndex, sw = srcG.attributes.skinWeight;
         if (!pos || !si || !sw) { ok = false; break; }
+        const Qm = getMeshDequantMatrix(sm.skeleton);
         const vcount = pos.count;
         const out = new THREE.BufferGeometry();
         const posArr = new Float32Array(vcount * 3);
-        for (let v = 0; v < vcount; v++) { posArr[v * 3] = pos.getX(v); posArr[v * 3 + 1] = pos.getY(v); posArr[v * 3 + 2] = pos.getZ(v); }
+        const vt = new THREE.Vector3();
+        for (let v = 0; v < vcount; v++) {
+          vt.set(pos.getX(v), pos.getY(v), pos.getZ(v)).applyMatrix4(Qm);
+          posArr[v * 3] = vt.x; posArr[v * 3 + 1] = vt.y; posArr[v * 3 + 2] = vt.z;
+        }
         out.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
         const nrm = srcG.attributes.normal;
         if (nrm) {
           const nArr = new Float32Array(vcount * 3);
-          for (let v = 0; v < vcount; v++) { nArr[v * 3] = nrm.getX(v); nArr[v * 3 + 1] = nrm.getY(v); nArr[v * 3 + 2] = nrm.getZ(v); }
+          const nv = new THREE.Vector3();
+          for (let v = 0; v < vcount; v++) {
+            nv.set(nrm.getX(v), nrm.getY(v), nrm.getZ(v)).transformDirection(Qm);
+            nArr[v * 3] = nv.x; nArr[v * 3 + 1] = nv.y; nArr[v * 3 + 2] = nv.z;
+          }
           out.setAttribute("normal", new THREE.BufferAttribute(nArr, 3));
         } else out.computeVertexNormals();
         const uv = srcG.attributes.uv;
@@ -361,14 +412,13 @@ function mergeSkinnedGroupsInPlace(inner, asset, castShadow) {
         geos.push(out);
       }
       if (ok && geos.length === g.list.length) {
-        // 若混有无法线网格，统一补齐法线
         if (geos.some(x => !x.attributes.normal)) for (const gg of geos) { if (!gg.attributes.normal) gg.computeVertexNormals(); }
         const mergedGeo = mergeGeometries(geos, false);
         for (const gg of geos) gg.dispose();
         if (mergedGeo) {
           mergedGeo.computeBoundingSphere();
           mergedGeo.computeBoundingBox();
-          cached = { geo: mergedGeo, g0Name: g0.name, boneNames: masterBones.map(b => b.name), inverses: g0.skeleton.boneInverses.map(m => m.clone()) };
+          cached = { geo: mergedGeo, g0Name: g0.name, boneNames: masterBones.map(b => b.name), inverses: rigidInverses };
         }
       }
       asset._skGeoCache.set(gKey, cached || null);
@@ -385,7 +435,9 @@ function mergeSkinnedGroupsInPlace(inner, asset, castShadow) {
     mesh.castShadow = castShadow; mesh.receiveShadow = true; mesh.frustumCulled = false;
     mesh.position.copy(ref.position); mesh.quaternion.copy(ref.quaternion); mesh.scale.copy(ref.scale);
     mesh.bind(sharedSkel, ref.bindMatrix);
-    ref.parent.add(mesh);
+    mesh.updateMatrixWorld(true);
+    if (mesh.parent !== ref.parent && ref.parent) ref.parent.add(mesh);
+    else if (!mesh.parent) (ref.parent || inner).add(mesh);
     for (const sm of g.list) { if (sm.parent) sm.parent.remove(sm); }
   }
 }
@@ -467,4 +519,247 @@ export function lpTickRig(wrap, dt) {
   if (!R) return;
   if (R.lockT > 0) R.lockT = Math.max(0, R.lockT - dt);
   R.mixer.update(Math.min(0.1, dt));
+}
+
+/* =========================================================================
+   动态手持武器外观（装备什么武器类型，角色手里就持什么武器）
+   - KayKit 原生武器节点模板（位置/四元数/缩放均为原生握持变换），挂到同名 handslot 骨骼下
+   - 程序化低模战锤与魔杖（几何体全局缓存一次，材质按实例克隆并随网格销毁）
+   ========================================================================= */
+const BUILTIN_HELD_RE = /^(2H_Sword|1H_Sword|2H_Axe|1H_Crossbow|2H_Staff|Knife|Knife_Offhand|Spellbook_open|Badge_Shield)$/i;
+const WEAPON_TPL = { byKind: {} };
+const PROC_GEO_CACHE = new Map();
+
+function cachedProcGeo(key, maker) {
+  if (!PROC_GEO_CACHE.has(key)) PROC_GEO_CACHE.set(key, maker());
+  return PROC_GEO_CACHE.get(key);
+}
+function solidMat(color, rough = 0.6, metal = 0.1, emissive = 0x000000, ei = 0) {
+  const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, emissive, emissiveIntensity: ei });
+  m.userData.e0 = emissive; m.userData.i0 = ei;
+  return m;
+}
+
+function buildMaceGroup() {
+  const g = new THREE.Group();
+  const wood = solidMat(0x5c3c24, 0.85, 0.0);
+  const iron = solidMat(0x6d7788, 0.42, 0.45);
+  const gold = solidMat(0xd9a84e, 0.35, 0.5);
+  const add = (geo, mat, y, ry = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.y = y; m.rotation.y = ry;
+    m.castShadow = true; m.userData.poeWeaponItem = true; m.userData.ownMat = true;
+    g.add(m); return m;
+  };
+  add(cachedProcGeo("mace_handle", () => new THREE.CylinderGeometry(0.036, 0.042, 1.1, 8)), wood, 0.3);
+  add(cachedProcGeo("mace_pommel", () => new THREE.SphereGeometry(0.062, 8, 6)), gold, -0.26);
+  add(cachedProcGeo("mace_collar", () => new THREE.CylinderGeometry(0.068, 0.052, 0.08, 8)), gold, 0.62);
+  add(cachedProcGeo("mace_head", () => new THREE.CylinderGeometry(0.15, 0.13, 0.32, 6)), iron, 0.8);
+  add(cachedProcGeo("mace_band", () => new THREE.CylinderGeometry(0.158, 0.158, 0.055, 6)), gold, 0.8);
+  add(cachedProcGeo("mace_spike", () => new THREE.ConeGeometry(0.075, 0.18, 6)), iron, 1.04);
+  return g;
+}
+
+function buildWandGroup() {
+  const g = new THREE.Group();
+  const wood = solidMat(0x4a2f22, 0.78, 0.05);
+  const gold = solidMat(0xe0b45c, 0.35, 0.5);
+  const cry = solidMat(0x6fd8ff, 0.2, 0.1, 0x3aa8ff, 1.2);
+  const rod = new THREE.Mesh(cachedProcGeo("wand_rod", () => new THREE.CylinderGeometry(0.028, 0.038, 0.82, 8)), wood);
+  rod.position.y = 0.16; rod.castShadow = true; rod.userData.poeWeaponItem = true; rod.userData.ownMat = true; g.add(rod);
+  const ring = new THREE.Mesh(cachedProcGeo("wand_ring", () => new THREE.CylinderGeometry(0.052, 0.045, 0.08, 8)), gold);
+  ring.position.y = 0.53; ring.userData.poeWeaponItem = true; ring.userData.ownMat = true; g.add(ring);
+  const gem = new THREE.Mesh(cachedProcGeo("wand_gem", () => new THREE.OctahedronGeometry(0.105, 0)), cry);
+  gem.scale.set(1, 1.45, 1); gem.position.y = 0.7; gem.castShadow = true;
+  gem.userData.poeWeaponItem = true; gem.userData.ownMat = true; g.add(gem);
+  return g;
+}
+
+function collectWeaponTemplates() {
+  if (LP_ASSETS._weaponTplDone) return;
+  LP_ASSETS._weaponTplDone = true;
+  const findNode = (modelKey, meshName) => {
+    const a = LP_ASSETS.models[modelKey];
+    let found = null;
+    if (a && a.gltf && a.gltf.scene) a.gltf.scene.traverse(o => { if (!found && o.isMesh && o.name === meshName) found = o; });
+    return found;
+  };
+  const defs = {
+    sword: ["templar", "1H_Sword"],
+    axe: ["marauder", "2H_Axe"],
+    staff: ["witch", "2H_Staff"],
+    bow: ["ranger", "1H_Crossbow"],
+    daggerR: ["assassin", "Knife"],
+    daggerL: ["assassin", "Knife_Offhand"],
+    shield: ["templar", "Badge_Shield"],
+    book: ["witch", "Spellbook_open"]
+  };
+  for (const k in defs) {
+    const m = findNode(defs[k][0], defs[k][1]);
+    if (m) {
+      WEAPON_TPL.byKind[k] = {
+        geometry: m.geometry, material: m.material,
+        position: m.position.clone(), quaternion: m.quaternion.clone(), scale: m.scale.clone()
+      };
+    }
+  }
+}
+
+function cloneTemplateWeapon(kind, shadow) {
+  const t = WEAPON_TPL.byKind[kind];
+  if (!t) return null;
+  const box = [];
+  prepMaterial(t.material, { shadow }, box, new Set());
+  const cm = box[0] || t.material.clone();
+  const m = new THREE.Mesh(t.geometry, cm);
+  m.position.copy(t.position); m.quaternion.copy(t.quaternion); m.scale.copy(t.scale);
+  m.castShadow = !!shadow; m.receiveShadow = true;
+  m.userData.poeWeaponItem = true; m.userData.ownMat = true;
+  m.name = "PoeHeld_" + kind;
+  return m;
+}
+
+function tagOwnMaterials(grp) {
+  grp.traverse(o => {
+    if (o.isMesh) { o.userData.poeWeaponItem = true; o.userData.ownMat = true; o.castShadow = true; }
+  });
+}
+
+function clearHandGroup(grp) {
+  if (!grp) return;
+  const mats = new Set();
+  for (const c of grp.children.slice()) {
+    c.traverse(o => {
+      if (o.isMesh && o.material && o.userData.ownMat) {
+        const list = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of list) mats.add(m);
+      }
+    });
+    grp.remove(c);
+  }
+  for (const m of mats) { try { m.dispose(); } catch (e) {} }
+}
+
+function findSlotBone(wrap, side) {
+  const R = wrap.userData.rig;
+  const compact = side === "r" ? "handslotr" : "handslotl";
+  const dotted = side === "r" ? "handslot.r" : "handslot.l";
+  if (R && R.bones) { if (R.bones[compact]) return R.bones[compact]; if (R.bones[dotted]) return R.bones[dotted]; }
+  const inner = R && R.inner;
+  return inner ? (inner.getObjectByName(compact) || inner.getObjectByName(dotted)) : null;
+}
+
+export function syncHeroWeaponVisual(wrap, wtype, opts = {}) {
+  if (!wrap || !wrap.userData || !wrap.userData.rig) return false;
+  const R = wrap.userData.rig;
+  const inner = R.inner;
+  if (!inner) return false;
+  // 首次隐藏模型自带固定武器/盾牌/法术书（仅隐藏一次，不动头盔披风）
+  if (!wrap.userData._builtinWeaponsHidden) {
+    wrap.userData._builtinWeaponsHidden = true;
+    inner.traverse(o => {
+      if (o.isMesh && !o.userData.poeWeaponItem && BUILTIN_HELD_RE.test(o.name || "")) o.visible = false;
+    });
+  }
+  const clsId = opts.clsId || wrap.userData.clsId || "";
+  const shadow = !!opts.shadow;
+  const sig = (wtype || "none") + "|" + clsId + "|" + (shadow ? 1 : 0);
+  const H = wrap.userData.poeHands || (wrap.userData.poeHands = { r: null, l: null, sig: "" });
+  if (H.sig === sig) return true;
+  const slotR = findSlotBone(wrap, "r"), slotL = findSlotBone(wrap, "l");
+  if (!slotR) return false;
+  if (!H.r) { H.r = new THREE.Group(); H.r.name = "PoeHandR"; slotR.add(H.r); }
+  if (!H.l && slotL) { H.l = new THREE.Group(); H.l.name = "PoeHandL"; slotL.add(H.l); }
+  clearHandGroup(H.r);
+  clearHandGroup(H.l);
+
+  const putR = (node) => { if (node && H.r) H.r.add(node); };
+  const putL = (node) => { if (node && H.l) H.l.add(node); };
+  switch (wtype) {
+    case "sword":
+      putR(cloneTemplateWeapon("sword", shadow));
+      if (clsId === "templar" || opts.shield) putL(cloneTemplateWeapon("shield", shadow));
+      break;
+    case "axe":
+      putR(cloneTemplateWeapon("axe", shadow));
+      break;
+    case "mace":
+      { const g = buildMaceGroup(); tagOwnMaterials(g); putR(g); }
+      break;
+    case "bow":
+      putR(cloneTemplateWeapon("bow", shadow));
+      break;
+    case "dagger":
+      putR(cloneTemplateWeapon("daggerR", shadow));
+      putL(cloneTemplateWeapon("daggerL", shadow));
+      break;
+    case "wand":
+      { const g = buildWandGroup(); tagOwnMaterials(g); putR(g); }
+      putL(cloneTemplateWeapon("book", shadow));
+      break;
+    case "staff":
+      putR(cloneTemplateWeapon("staff", shadow));
+      break;
+    default:
+      break;
+  }
+  // 注册新材质进实例材质表，受击闪红一致且 disposeLPInstance 自动释放
+  if (wrap.userData.mats) {
+    H.r.traverse(o => { if (o.isMesh && o.material && !wrap.userData.mats.includes(o.material)) wrap.userData.mats.push(o.material); });
+    if (H.l) H.l.traverse(o => { if (o.isMesh && o.material && !wrap.userData.mats.includes(o.material)) wrap.userData.mats.push(o.material); });
+  }
+  H.sig = sig;
+  return true;
+}
+
+export function heroIdleSemanticForWeapon(wtype) {
+  if (wtype === "axe" || wtype === "mace" || wtype === "staff") return "2H_Melee_Idle";
+  return "Idle";
+}
+
+/* ---------------- 装备台 3D 角色头像（离屏渲染，按 职业+武器类型 缓存） ---------------- */
+let _portraitRenderer = null, _portraitScene = null, _portraitCam = null;
+const _portraitCache = new Map();
+
+export function renderHeroPortrait(clsId, wtype) {
+  const key = (clsId || "slayer") + "|" + (wtype || "none");
+  if (_portraitCache.has(key)) return _portraitCache.get(key);
+  let url = "";
+  try {
+    if (!_portraitRenderer) {
+      _portraitRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      _portraitRenderer.setPixelRatio(1);
+      _portraitRenderer.setSize(192, 232, false);
+      _portraitRenderer.outputColorSpace = THREE.SRGBColorSpace;
+      _portraitRenderer.setClearColor(0x000000, 0);
+      _portraitScene = new THREE.Scene();
+      _portraitScene.add(new THREE.HemisphereLight(0xfff1dc, 0x3b4662, 1.35));
+      const keyL = new THREE.DirectionalLight(0xffe2b0, 1.7); keyL.position.set(2.5, 5, 4); _portraitScene.add(keyL);
+      const rimL = new THREE.DirectionalLight(0x7ad8ff, 1.1); rimL.position.set(-3, 3, -2.5); _portraitScene.add(rimL);
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(0.72, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 }));
+      disc.rotation.x = -Math.PI / 2; disc.position.y = 0.005; _portraitScene.add(disc);
+      _portraitCam = new THREE.PerspectiveCamera(32, 192 / 232, 0.1, 30);
+      _portraitCam.position.set(0, 1.22, 4.95);
+      _portraitCam.lookAt(0, 1.03, 0);
+    }
+    const modelKey = CLASS_MODEL_MAP[clsId] || "slayer";
+    const inst = makeLPInstance(modelKey, { height: MODEL_CFG[modelKey] ? MODEL_CFG[modelKey].h : 2.04, shadow: false });
+    if (inst) {
+      syncHeroWeaponVisual(inst, wtype, { clsId, shadow: false });
+      const sem = heroIdleSemanticForWeapon(wtype);
+      lpPlay(inst, sem, 0, false, 1, { force: true });
+      if (inst.userData.rig) { inst.userData.rig.lockT = 0; inst.userData.rig.mixer.update(0.6); }
+      inst.rotation.y = 0.36;
+      _portraitScene.add(inst);
+      _portraitRenderer.render(_portraitScene, _portraitCam);
+      url = _portraitRenderer.domElement.toDataURL("image/png");
+      _portraitScene.remove(inst);
+      disposeLPInstance(inst);
+    }
+  } catch (e) {
+    url = "";
+  }
+  if (_portraitCache.size > 60) _portraitCache.clear();
+  _portraitCache.set(key, url);
+  return url;
 }
