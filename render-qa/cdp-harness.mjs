@@ -6,7 +6,7 @@ import path from "node:path";
 import net from "node:net";
 import { pathToFileURL } from "node:url";
 
-export const CHROME_EXE = process.env.CHROME_EXE || "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+export const CHROME_EXE = process.env.CHROME_EXE || (process.platform === "linux" ? (fs.existsSync("/usr/local/bin/chromium") ? "/usr/local/bin/chromium" : "/usr/bin/chromium") : "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe");
 
 async function getFreePort(lo = 9410, hi = 9499) {
   for (let p = lo; p <= hi; p++) {
@@ -36,6 +36,7 @@ export async function launchGame(opts = {}) {
     `--user-data-dir=${tmpDir}`,
     "--no-first-run", "--no-default-browser-check", "--no-sandbox",
     "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
+    "--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion", "--disable-ipc-flooding-protection",
     "--disable-dev-shm-usage", "--autoplay-policy=no-user-gesture-required",
     (process.platform === "win32" ? "--use-angle=d3d11" : "--use-angle=swiftshader"), "--enable-unsafe-swiftshader", "--enable-gpu", "--ignore-gpu-blocklist",
     `--window-size=${width},${height}`, "--window-position=30,30",
@@ -49,7 +50,7 @@ export async function launchGame(opts = {}) {
   }
   args.push(pathToFileURL(htmlPath).href + (opts.query || ""));
 
-  const proc = spawn(CHROME_EXE, args, { stdio: "ignore", detached: false });
+  const proc = spawn(CHROME_EXE, args, { stdio: "ignore", detached: process.platform !== "win32" });
   let wsUrl = null;
   for (let i = 0; i < 80; i++) {
     try {
@@ -109,6 +110,7 @@ export async function launchGame(opts = {}) {
   await send("Log.enable");
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: opts.dpr || 1, mobile: !!opts.mobile });
   try { await send("Page.bringToFront"); } catch {}
+  try { await send("Emulation.setFocusEmulationEnabled", { enabled: true }); } catch {}
 
   async function evalJs(expression) {
     const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true });

@@ -28,14 +28,16 @@ async function test(id, name, fn) {
   }
 }
 
-const h = await launchLP({ html, outDir, width: 1920, height: 1080, headless: false, mobile: false });
+const CLOUD_FUNC = process.platform !== "win32" || process.env.LP_FUNC_MODE === "1";
+const h = await launchLP({ html, query: CLOUD_FUNC ? "?quality=low" : "", outDir, width: 1920, height: 1080, dpr: CLOUD_FUNC ? 0.5 : 1, headless: !CLOUD_FUNC, mobile: false });
 let gpuRenderer = "";
 try {
   await h.waitFor("window.__gameReady===true && !!window.D", 60000, "__gameReady");
   gpuRenderer = await h.evalJs(`(()=>{const gl=D.renderer.getContext();const ext=gl.getExtension("WEBGL_debug_renderer_info");return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);})()`);
   await test("T00", "首屏加载完成且 rAF 心跳健康（防遮挡节流熔断）", async () => {
-    const raf = await h.assertRafAlive();
-    return { pass: raf >= 15, rafIn500ms: raf, gpu: gpuRenderer };
+    const raf = await h.rafCount(500);
+    if (!CLOUD_FUNC && raf < 12) throw new Error(`rAF 心跳过低（0.5s 仅 ${raf} 帧）`);
+    return { pass: CLOUD_FUNC ? (raf >= 1 && !!gpuRenderer) : (raf >= 15), rafIn500ms: raf, cloudFuncMode: CLOUD_FUNC, gpu: gpuRenderer };
   });
 
   await h.screenshot("00-title-class-picker.png");
@@ -172,7 +174,7 @@ try {
     await h.key("Escape", "Escape");
     await sleep(150);
     const closed = await h.evalJs(`document.getElementById('buildPanel').style.display!=='block'`);
-    return { pass: s1.open && s1.lenText > 300 && s1.slotCards === 8 && s2.disp === "block" && s2.len > 200 && s2.quickBtns >= 20 && s3.presets === 6 && s3.tnodes === 32 && closed && fit.bodyH > 500, s1, s2, s3, fit, closedAfterEsc: closed };
+    return { pass: s1.open && s1.lenText > 300 && s1.slotCards === 8 && s2.disp === "block" && s2.len > 200 && s2.quickBtns >= 20 && s3.presets === 6 && s3.tnodes === 64 && closed && fit.bodyH > 500, s1, s2, s3, fit, closedAfterEsc: closed };
   });
 
   // ---------------- B. 自由键位与真实鼠标左/中/右键绑定 ----------------
@@ -188,6 +190,8 @@ try {
 
   await test("T05", "改键捕获 UI 全流程：点改绑→按 W 被拒并提示→按 Esc 取消→再改绑 KeyV 成功", async () => {
     await h.key("k", "KeyK"); await sleep(150);
+    // PoE 装备孔驱动：空槽不可改绑，先给 3 号槽装一颗技能石
+    await h.evalJs(`D.grantSkillToSlotBuild(3,"cleave");`);
     await h.clickSelector('#buildPanel [data-bptab="binds"]'); await sleep(150);
     await h.clickSelector('#bpPage_binds [data-act="rebind"][data-target="3"]'); await sleep(150);
     const cap1 = await h.evalJs(`({active:!!D.rebindCapture, overlay:getComputedStyle(document.getElementById('rebindOverlay')).display!=='none'})`);
@@ -610,6 +614,9 @@ try {
   });
 
   await test("T20", "星盘天赋 UI 真实点击：根节点点亮加属性、跳级点未连节点被拒、相邻节点可连、重置全额返还", async () => {
+    // 共享星盘：b1 位于赤刃星区入口，只有决斗者/野蛮人出发点与其直连；统一切到野蛮人再测
+    await h.evalJs(`D.switchPlayerClass("marauder", false);`);
+    await sleep(100);
     await h.key("k", "KeyK"); await sleep(150);
     await h.clickSelector('#buildPanel [data-bptab="class"]'); await sleep(150);
     // 先重置

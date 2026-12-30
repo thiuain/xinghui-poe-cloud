@@ -376,7 +376,7 @@ function detailCardHtml(ctx, it, where, key, attrs, curWeaponType) {
         h += `<button type="button" class="poeEmbedBtn" data-poe-hub="drill:${where}:${it.uid || key}">🔨 开孔打孔（50 金 → 获得第 1 个孔）</button>`;
       }
     } else {
-      const tIdx = ctx.hub.sockIdx && ctx.hub.sockIdx.key === (where + ":" + (it.uid || key)) ? Math.min(ctx.hub.sockIdx.idx, it.sockets.length - 1) : 0;
+      const tIdx = (typeof ctx.hub.sockIdxIdx === "number") ? Math.max(0, Math.min(ctx.hub.sockIdxIdx, Math.max(0, it.sockets.length - 1))) : 0;
       h += `<div class="poeSocketChain">`;
       it.sockets.forEach((g, i) => {
         const on = i === tIdx;
@@ -418,7 +418,7 @@ function detailCardHtml(ctx, it, where, key, attrs, curWeaponType) {
           for (const g of gems.slice(0, 10)) {
             const gLabel = g.gemKind === "skill" ? (SKILL_MAP[g.skillId] || {}).name : (SUPPORT_MAP[g.supId] || {}).name;
             const wcTag = g.gemKind === "skill" ? `<small>需${skillWeaponLabel(g.skillId)}</small>` : `<small>辅助</small>`;
-            h += `<button type="button" class="poeGemChip ${g.gemKind}" data-poe-hub="embedbag:${g.uid}:${where === "equip" ? key : ""}:${tIdx}" title="镶入当前这件装备的第 ${tIdx + 1} 孔">${esc(gLabel || "宝石")} ${wcTag}</button>`;
+            h += `<button type="button" class="poeGemChip ${g.gemKind}" data-poe-hub="embedbag:${g.uid}:${where === "equip" ? ("equip:" + key) : ("bag:" + it.uid)}:${tIdx}" title="镶入当前这件装备的第 ${tIdx + 1} 孔">${esc(gLabel || "宝石")} ${wcTag}</button>`;
           }
           h += `</div>`;
           // 注意：若当前装备在背包里（where === "bag"），不能直接镶在未穿戴装备上后立刻生效？——支持镶进背包装备，穿上时生效！

@@ -87,7 +87,7 @@ export const NEW_SKILL_DEFS = [
     wtypes: ["bow"], tags: ["attack", "proj", "bow", "phys"], mp: 9, cd: 0.7, dmgMul: 1.05, range: 14, aoe: 0, baseProj: 7,
     desc: "【弓专属】拉弓齐射扇形箭雨（天生 7 支箭矢！），可连多重投射、穿透、连锁。必须装备【弓】类武器才能释放。" },
   { id: "bow_snipe", name: "穿云狙击", ico: "🎯", color: "#c8ff8a", hex: 0xc8ff8a,
-    wtypes: ["bow"], tags: ["attack", "proj", "bow", "phys"], mp: 14, cd: 1.5, dmgMul: 4.5, range: 19, aoe: 0,
+    wtypes: ["bow"], tags: ["attack", "proj", "bow", "phys"], mp: 14, cd: 1.5, dmgMul: 4.5, range: 19, aoe: 0, basePierce: 4, baseCritAdd: 8,
     desc: "【弓专属】蓄力射出超远距重箭，天生穿透 4 个敌人、暴击率 +8%、460% 物理倍率。必须装备【弓】类武器才能释放。" },
   { id: "shadow_strike", name: "影袭绝杀", ico: "🗡️", color: "#d8a8ff", hex: 0xd8a8ff,
     wtypes: ["dagger", "sword"], tags: ["melee", "attack", "aoe", "phys"], mp: 8, cd: 0.75, dmgMul: 3.1, range: 4.6, aoe: 1.8,

@@ -20,6 +20,7 @@ export const LP_MOBILE = {
     this.isMobile = !!(coarse || qs.get("touch") === "1" || (touchPts && Math.min(window.innerWidth, window.innerHeight) < 820));
     this.isTouchUI = this.isMobile || touchPts || qs.get("touch") === "1";
     if (qs.get("quality") === "high") this.qualityMode = "high";
+    else if (qs.get("quality") === "low") this.qualityMode = "low";
     else this.qualityMode = this.isMobile ? "low" : "high";
     if (this.isTouchUI) document.body.classList.add("touch");
     if (this.isMobile) document.body.classList.add("lp-mobile");
@@ -213,9 +214,9 @@ body.lp-mobile #buildTip, body.lp-mobile #tooltip { max-width: 88vw !important; 
     if (document.getElementById("lpTouchActions")) return;
     if (this.isMobile) {
       const bc = document.getElementById("btnChar"), bi = document.getElementById("btnInv"), bb = document.getElementById("btnBuild");
-      if (bc) bc.textContent = "角色";
+      if (bc) bc.textContent = "装备";
       if (bi) bi.textContent = "背包";
-      if (bb) bb.textContent = "构筑";
+      if (bb) bb.textContent = "技能";
     }
     const wrap = document.createElement("div");
     wrap.id = "lpTouchActions";
@@ -231,7 +232,10 @@ body.lp-mobile #buildTip, body.lp-mobile #tooltip { max-width: 88vw !important; 
       const castMain = () => {
         if (this.api.getGameState() !== "play") return;
         const idx = this._mainSlotIndex(), pt = this._aimPoint();
-        this.api.castSlot(idx, { held: true, tx: pt.x, ty: pt.y });
+        const P = this.api.getPlayer ? this.api.getPlayer() : null;
+        const sl = P && P.slots ? P.slots[idx] : null;
+        if (sl && sl.skill) this.api.castSlot(idx, { held: true, tx: pt.x, ty: pt.y });
+        else if (this.api.basicAttack) this.api.basicAttack(pt);
       };
       castMain();
       if (this.atkTimer) clearInterval(this.atkTimer);
@@ -290,7 +294,7 @@ body.lp-mobile #buildTip, body.lp-mobile #tooltip { max-width: 88vw !important; 
         if (ps) ps.textContent = `×${P.potions ?? 0}`;
         if (sub) {
           const idx = this._mainSlotIndex(), sl = P.slots && P.slots[idx];
-          sub.textContent = sl && sl.skill ? (this.api.skillIcon ? this.api.skillIcon(sl.skill) : "技能") : "攻击";
+          sub.textContent = sl && sl.skill ? (this.api.skillIcon ? this.api.skillIcon(sl.skill) : "技能") : "普攻";
         }
       } catch (e) {}
     }, 120);

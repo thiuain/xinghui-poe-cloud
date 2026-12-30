@@ -7,6 +7,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { applyPoePatches } from "./src/poe-build-patches.js";
 
 const LP_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(LP_DIR, "..");
@@ -1039,6 +1040,12 @@ rep(`    dirLight.position.set(px0+7.5,11.5,pz0+5.5);dirLight.target.position.se
 rep(`  updateParticles(dt);updateEmbers(dt,time);updateFX(dt);updateWallOcclusion();`,
 `  updateParticles(dt);updateEmbers(dt,time);updateFX(dt);updateWallOcclusion();
   if(LP_VFX.ready&&gameState!=="title"&&player){for(const t of torchLights){if(Math.hypot(t.x-player.x,t.y-player.y)<12.5)LP_VFX.torchTick(t,time,dt);}}`);
+
+// ================= 17.9 PoE 构筑系统补丁（装备孔技能 / 武器限制 / 共享星盘 / 吃鸡装备台 / 辅助石） =================
+applyPoePatches({
+  rep, repRange,
+  readSrc: (name) => fs.readFileSync(path.join(LP_DIR, "src", name), "utf8")
+});
 
 // ================= 18. esbuild 离线单文件打包 =================
 const modOpen = '<script type="module">';

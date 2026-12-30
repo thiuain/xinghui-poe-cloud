@@ -12,6 +12,8 @@ import {loadLPAssets, LP_ASSETS, MODEL_CFG, CLASS_MODEL_MAP, makeLPInstance, dis
 import {LP_VFX, makeTileMesh, TILE_IDX} from "./lp-vfx.js";
 import {LP_AUDIO} from "./lp-audio.js";
 import {LP_MOBILE} from "./lp-mobile.js";
+import * as POE_DATA from "./lp-poe-data.js";
+import * as POE_UI from "./lp-poe-ui.js";
 /* ============================================================
    星辉秘境 v3.0 · 提瓦特幻想 —— Three.js WebGL / 动态光影 / 辉光
    ============================================================ */
@@ -261,6 +263,7 @@ function genItem(d,forceR=-1){
   const rar=forceR>=0?forceR:rollRarity(d);
   const ilvl=d+RI(0,2);
   const it={uid:itemUid++,slot,rar,ilvl,aff:[],base:pick(BASES[slot])};
+  if(slot==="weapon"){const wb=pick(POE_DATA.POE_WEAPON_BASES);it.base=wb.name;it.wtype=wb.wtype;}
   const scale=1+(ilvl-1)*.28;
   if(slot==="weapon")it.dmg=Math.round((5+ilvl*2.2)*R(.85,1.2));
   else if(slot!=="ring"&&slot!=="amulet")it.armor=Math.round((3+ilvl*1.6)*R(.85,1.2));
@@ -280,6 +283,7 @@ function genItem(d,forceR=-1){
   }
   it.name=it.rar===3?(it.legend||it.base):it.rar===2?pick(PRE)+it.base+"·"+pick(SUF):it.rar===1?pick(PRE)+it.base:it.base;
   it.gold=Math.round((4+ilvl*3)*(it.rar+1)*R(.8,1.2));
+  POE_DATA.finalizeGeneratedItem(it, poeDeps());
   return it;
 }
 
@@ -399,9 +403,12 @@ const SKILL_DEFS = [
     tags: ["aura"], mp: 0, cd: 0, dmgMul: 0, range: 0, aoe: 0, reservePct: 14,
     desc: "【开关型光环】开启后保留 14% 最大法力，常驻获得：能量护盾上限 +25%、护甲 +30%、每秒回复 1% 最大生命。" }
 ];
+// ---- PoE 主动技能石扩展：新增弓/匕首/锤专属技能，并给所有技能标注可用武器类型 ----
+for (const _pd of POE_DATA.NEW_SKILL_DEFS) if (!SKILL_DEFS.some(x => x.id === _pd.id)) SKILL_DEFS.push(_pd);
+for (const _sk of SKILL_DEFS) { const _wt = POE_DATA.SKILL_WTYPES[_sk.id]; if (!_sk.wtypes && _wt) _sk.wtypes = _wt.slice(); }
 const SKILL_MAP = {};
 for (const s of SKILL_DEFS) SKILL_MAP[s.id] = s;
-const SKILL_ICO_TAG = (t) => t ? { melee: "近战", attack: "攻击", proj: "投射物", spell: "法术", aoe: "范围", fire: "火焰", cold: "冰霜", lightning: "闪电", poison: "毒素", phys: "物理", minion: "召唤", aura: "光环", move: "位移", buff: "增益", ground: "地面" }[t] || t : "";
+const SKILL_ICO_TAG = (t) => t ? { melee: "近战", attack: "攻击", proj: "投射物", spell: "法术", aoe: "范围", fire: "火焰", cold: "冰霜", lightning: "闪电", poison: "毒素", phys: "物理", minion: "召唤", aura: "光环", move: "位移", buff: "增益", ground: "地面", bow: "弓术" }[t] || t : "";
 
 /* ---------------- 3. 辅助宝石库（14 颗） ----------------
    allow(sk) 返回 true / 字符串（不允许的原因）
@@ -495,19 +502,13 @@ const TALENT_NODES = [
   { id: "r7", name: "触发节拍", group: "rune", x: 665, y: 415, req: ["r5"], eff: { cdrPct: 8, critAdd: 3 }, desc: "冷却缩减 +8%，暴击率 +3%" },
   { id: "kr", name: "连携之心", group: "rune", keystone: true, x: 575, y: 375, req: ["r6", "r7"], eff: { ks_coc: 1 }, desc: "【关键天赋】暴击时释放（CoC）的内置冷却缩短 40%，所有自动触发（CoC/CWDT）的技能伤害 +25%。" }
 ];
+POE_DATA.setupSharedStarMap(TALENT_NODES);
 const TALENT_MAP = {};
 for (const t of TALENT_NODES) TALENT_MAP[t.id] = t;
 const TALENT_GROUP_COLOR = { blade: "#ff6a4a", wind: "#5ce6b8", star: "#9a8cff", rune: "#ffd35c" };
 
 function canAllocTalent(id, p = player) {
-  const n = TALENT_MAP[id];
-  if (!n) return { ok: false, why: "节点不存在" };
-  p.talents = p.talents || [];
-  if (p.talents.includes(id)) return { ok: false, why: "已点亮" };
-  if ((p.talentPoints || 0) <= 0) return { ok: false, why: "天赋点不足（升级 +1，深入一层 +2）" };
-  const okReq = n.req.some(r => p.talents.includes(r));
-  if (n.req.length && !okReq) return { ok: false, why: "需先点亮相邻前置星点" };
-  return { ok: true, why: "" };
+  return POE_DATA.canAllocTalentShared(id, p, TALENT_MAP);
 }
 
 /* ---------------- 5. 传奇特效与装备词缀扩展 ---------------- */
@@ -554,6 +555,7 @@ function equippedLegendKeys(p = player) {
   const out = new Set();
   if (!p || !p.equip) return out;
   for (const s in p.equip) {
+    if (p.equip[s] && p.equip[s]._reqFail) continue;
     const k = legendKeyOf(p.equip[s]);
     if (k) out.add(k);
   }
@@ -777,28 +779,12 @@ function applyPresetBuild(presetId, p = player) {
   p.cls = pr.cls;
   p.slots = JSON.parse(JSON.stringify(pr.slots));
   p.binds = Object.assign({}, pr.binds);
-  // 星盘天赋：按目标列表补齐全部前置闭包，保证每个节点都能从根节点按 canAllocTalent 规则逐层点亮
-  const closed = [];
-  const addWithReq = (id) => {
-    const n = TALENT_MAP[id];
-    if (!n || closed.includes(id)) return;
-    if (n.req.length) {
-      // 若任一相邻前置已在 closed 中即可连通，否则递归补齐第一个前置链
-      if (!n.req.some(r => closed.includes(r))) addWithReq(n.req[0]);
-    }
-    closed.push(id);
-  };
-  for (const id of pr.talents) addWithReq(id);
-  // 校验连通性（模拟从根节点逐层按 canAllocTalent 点亮）
-  p.talentPoints = 99; p.talents = [];
-  const simOrder = [];
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const id of closed) {
-      if (p.talents.includes(id)) continue;
-      if (canAllocTalent(id, p).ok) { p.talents.push(id); p.talentPoints--; simOrder.push(id); changed = true; }
-    }
+  // 星盘天赋（PoE 共享星盘）：从本职业出发点按相邻关系规划合法点亮顺序，跨区节点会自动带上沿途旅途点
+  const orderedTalents = POE_DATA.planTalentAllocationOrder(pr.talents, p.cls, TALENT_MAP);
+  p.talentPoints = 99;
+  p.talents = [];
+  for (const tid of orderedTalents) {
+    if (!p.talents.includes(tid) && canAllocTalent(tid, p).ok) { p.talents.push(tid); p.talentPoints--; }
   }
   // 沙盒额外给足自由天赋点与属性点，方便在预设之上继续自由微调而不必先刷几十层
   p.talentPoints = Math.max(10, 44 - p.talents.length);
@@ -818,6 +804,10 @@ function applyPresetBuild(presetId, p = player) {
     const L = LEGEND_EXTRAS.find(x => x.key === key) || LEGENDS.find(x => x.key === key);
     if (L) grantLegendForBuild(L.key, p);
   }
+  player._gearDriven = false;
+  for (const k of Object.keys(player.binds || {})) if (typeof player.binds[k] === "number" && (!player.slots[player.binds[k]] || !player.slots[player.binds[k]].skill)) delete player.binds[k];
+  poeEnsurePresetWeaponMatch(player);
+  p._socketSig = POE_DATA.computeSocketGemSig(p, poeDeps());
   recalc(false);
   buildSkillBar();
   return { ok: true, msg: "已载入流派【" + pr.name + "】（" + CLASSES[pr.cls].name + " · " + CLASSES[pr.cls].spec + "），所有技能/键位/天赋均可继续自由微调！" };
@@ -831,7 +821,7 @@ function normalizeBuildState(p) {
   if (typeof p.shield !== "number" || isNaN(p.shield)) p.shield = 0;
   if (typeof p.esDelay !== "number") p.esDelay = 0;
   if (!Array.isArray(p.talents)) p.talents = [];
-  p.talents = p.talents.filter((id, i) => TALENT_MAP[id] && p.talents.indexOf(id) === i);
+  p.talents = p.talents.filter((id, i) => TALENT_MAP[id] && !TALENT_MAP[id].isStart && p.talents.indexOf(id) === i);
   if (typeof p.talentPoints !== "number" || isNaN(p.talentPoints)) p.talentPoints = 6;
   if (typeof p.cwdtAcc !== "number") p.cwdtAcc = 0;
   if (!Array.isArray(p.cds) || p.cds.length !== 8) {
@@ -839,9 +829,10 @@ function normalizeBuildState(p) {
     while (c.length < 8) c.push(0);
     p.cds = c.map(v => (typeof v === "number" && !isNaN(v)) ? v : 0);
   }
-  const defSlots = defaultLoadoutForClass(p.cls);
+  const defSlots = [];
+  for (let _i = 0; _i < 8; _i++) defSlots.push({ skill: null, sup: [null, null], on: false });
   if (!Array.isArray(p.slots)) p.slots = JSON.parse(JSON.stringify(defSlots));
-  while (p.slots.length < 8) p.slots.push(JSON.parse(JSON.stringify(defSlots[p.slots.length])));
+  while (p.slots.length < 8) p.slots.push({ skill: null, sup: [null, null], on: false });
   p.slots = p.slots.slice(0, 8).map((sl, i) => {
     const out = (sl && typeof sl === "object") ? sl : {};
     const skillId = (out.skill && SKILL_MAP[out.skill]) ? out.skill : null;
@@ -852,20 +843,18 @@ function normalizeBuildState(p) {
     const isAura = skObj && skObj.tags.includes("aura");
     return { skill: skillId, sup: [s1, s2], on: isAura ? !!out.on : false };
   });
-  if (!p.binds || typeof p.binds !== "object") p.binds = defaultBindsForClass(p.cls);
+  if (!p.binds || typeof p.binds !== "object") p.binds = { MouseLeft: "move", KeyQ: "potion" };
   const cleanBinds = {};
   for (const k of Object.keys(p.binds)) {
     if (RESERVED_BIND_CODES.has(k)) continue;
     const v = p.binds[k];
     if (v === "move" || v === "potion" || (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 8)) cleanBinds[k] = v;
   }
-  // 补缺默认未冲突项
-  const defs = defaultBinds();
-  for (const k of Object.keys(defs)) {
-    if (cleanBinds[k] === undefined && Object.values(cleanBinds).indexOf(defs[k]) < 0) cleanBinds[k] = defs[k];
-  }
+  // PoE 规则：不再自动补发技能快捷键；只保证基础操作键（左键移动 / Q 药水）
+  if (cleanBinds.KeyQ === undefined && Object.values(cleanBinds).indexOf("potion") < 0) cleanBinds.KeyQ = "potion";
   p.binds = cleanBinds;
   if (!inputsForAction("move", p).length) rebindInput("MouseLeft", "move", p);
+  if (typeof p._poeSandboxGems !== "boolean") p._poeSandboxGems = true;
 }
 function canSupport(supDef, skObj, existingSupIds = []) {
   if (!supDef || !skObj) return "未选择技能";
@@ -880,8 +869,12 @@ function sumTalents(p) {
   const T = { str: 0, dex: 0, vit: 0, int: 0, physPct: 0, elemPct: 0, spellPct: 0, allDmgPct: 0, critAdd: 0, critMultAdd: 0,
     asPct: 0, msPct: 0, cdrPct: 0, esPct: 0, armorPct: 0, hpPct: 0, mpFlat: 0, lsAdd: 0, projAdd: 0, projSpdPct: 0, aoeAdd: 0,
     resEff: 0, auraEff: 0, minionDmg: 0, minionCap: 0,
-    ks_bloodthirst: 0, ks_barrage: 0, ks_eb: 0, ks_coc: 0 };
-  const list = (p && p.talents) || [];
+    ks_bloodthirst: 0, ks_barrage: 0, ks_eb: 0, ks_coc: 0,
+    fnPierce: 0, fnChain: 0, fnAtkArc: 0, fnKillNova: 0, fnEsSteady: 0, fnBlock: 0, fnThorns: 0, fnCritMinion: 0,
+    fnMoveFire: 0, fnStationary: 0, fnPassiveEcho: 0, fnLowlifeRage: 0 };
+  let list = (p && p.talents) || [];
+  const _stId = p && p.cls && POE_DATA.CLASS_START_TALENT[p.cls];
+  if (_stId && list.indexOf(_stId) < 0) list = list.concat([_stId]);
   for (const id of list) {
     const n = TALENT_MAP[id];
     if (!n) continue;
@@ -913,11 +906,9 @@ function newPlayer(){
     face:0,animT:0,atkAnim:0,moving:false,vx:0,vy:0,stepT:0,
     cls:selectedStartClass||"slayer",shield:0,esDelay:0,talentPoints:6,talents:[],cwdtAcc:0,_maxDepthVisited:1};
   normalizeBuildState(p);
-  p.slots=defaultLoadoutForClass(p.cls);
-  p.binds=defaultBindsForClass(p.cls);
   return p;
 }
-function affSum(k){let v=0;for(const s in player.equip){const it=player.equip[s];if(!it)continue;for(const a of it.aff)if(a.k===k)v+=a.v;}return v;}
+function affSum(k){let v=0;for(const s in player.equip){const it=player.equip[s];if(!it||it._reqFail)continue;for(const a of it.aff)if(a.k===k)v+=a.v;}return v;}
 function stats(){ return buildStatsImpl(); }
 function recalc(fill=false){
   normalizeLight(player);
@@ -926,6 +917,7 @@ function recalc(fill=false){
   player.mp=fill?s.usableMp:clamp(player.mp/om*s.usableMp,0,s.usableMp);
   player.shield=clamp(player.shield||0,0,s.es);
   player._mh=s.maxhp;player._mm=s.maxmp;player._um=s.usableMp;
+  if (player._gearDriven && typeof syncSkillSlotsFromGear === "function") { try { syncSkillSlotsFromGear(false); } catch (e) {} }
 }
 function gainExp(v){
   player.exp+=v;
@@ -969,7 +961,7 @@ function hurtPlayer(dmg,src){
 }
 function damageMonster(m,dmg,isCrit,color){
   if(m.dead)return;
-  dmg=Math.round(dmg);m.hp-=dmg;m.hitT=.18;m.aggro=true;
+  dmg=Math.round(dmg);m.hp-=dmg;m.hitT=.18;m.aggro=true;m._lastHitCrit=!!isCrit;
   addFloater(m.x,m.y,(isCrit?"暴击 ":"")+dmg,isCrit?"#f0d048":(color||"#fff"),isCrit?22:15);
   spawnBurst(m.x,m.y,new THREE.Color(m.color).getHex(),8,2);
   // 击退
@@ -998,6 +990,21 @@ function killMonster(m){
       spawnDrop({x:m.x+R(-.6,.6),y:m.y+R(-.6,.6),kind:"item",item:it});
     }
   }
+  // PoE 掉落：技能石 / 辅助石
+  if(CH(m.boss?1:m.elite?0.45:0.085)){
+    const gn=m.boss?2:1;
+    for(let i=0;i<gn;i++){
+      let gi;
+      if(Math.random()<0.62){
+        const ids=SKILL_DEFS.map(x=>x.id);
+        gi=POE_DATA.makeSkillGemItem(ids[Math.floor(Math.random()*ids.length)],itemUid++,Math.max(1,depth),SKILL_MAP);
+      }else{
+        const spx=SUPPORT_DEFS[Math.floor(Math.random()*SUPPORT_DEFS.length)];
+        gi=POE_DATA.makeSupportGemItem(spx.id,itemUid++,Math.max(1,depth),SUPPORT_MAP);
+      }
+      spawnDrop({x:m.x+R(-.5,.5),y:m.y+R(-.5,.5),kind:"item",item:gi});
+    }
+  }
   if(m.boss){
     bossAlive=false;$("bossBarWrap").style.display="none";sfx("level");
     log("<span style='color:#e8862a'>遗迹守卫已被击破！传送门的封印解除了。</span>");
@@ -1006,7 +1013,7 @@ function killMonster(m){
     ringFX(m.x,m.y,0xe8862a,8,1.2);
   }
 }
-function playerAttack(m){ playerAttackBuildImpl(m); }
+function playerAttack(m){ return poePlayerBasicAttack(m); }
 /* 兼容旧索引 SKILLS[0..4] 与 castSkill(0..4) */
 const SKILLS = ["whirlwind","fireball","frostnova","bloodrage"].map((id,i)=>{
   const s=SKILL_MAP[id]; return {name:s.name,ico:s.ico,mp:s.mp,cd:s.cd,key:String(i+1)};
@@ -1055,6 +1062,7 @@ function buildStatsImpl() {
   s.T = T;
   const cls = CLASSES[player.cls] || CLASSES.slayer;
   s.cls = cls.id;
+  poeMarkReqFailsImpl(cls, T);
   const legs = equippedLegendKeys(player);
   s.legKeys = legs;
 
@@ -1090,8 +1098,9 @@ function buildStatsImpl() {
   if (equippedHasAura("aura_purity")) esMul *= (1 + 0.25 * s.auraMul);
   s.es = Math.round(esBase * esMul + (T.ks_eb ? s.maxmp * 0.6 : 0));
 
-  let armorRaw = affSum("armor") + Object.values(player.equip).reduce((a, it) => a + ((it && it.armor) || 0), 0);
+  let armorRaw = affSum("armor") + Object.values(player.equip).reduce((a, it) => a + ((it && !it._reqFail && it.armor) || 0), 0);
   let armorMul = (1 + T.armorPct / 100) * (cls.id === "templar" ? 1.25 : 1);
+  if (T.fnStationary && (player.stillT || 0) >= 0.45) armorMul += 0.3;
   if (equippedHasAura("aura_purity")) armorMul *= (1 + 0.3 * s.auraMul);
   s.armor = Math.round(armorRaw * armorMul + (cls.id === "marauder" ? s.str * 0.6 : 0));
 
@@ -1104,11 +1113,14 @@ function buildStatsImpl() {
   s.ls = affSum("ls") + T.lsAdd;
 
   const w = player.equip.weapon;
-  s.dmg = ((w && w.dmg) ? w.dmg : 3) + s.str * 0.7;
+  s.dmg = ((w && !w._reqFail && w.dmg) ? w.dmg : 3) + s.str * 0.7;
   s.dmg *= (1 + affSum("dmgp") / 100);
   s.dmg = Math.round(s.dmg);
 
   s.spellMul = (1 + affSum("spellp") / 100 + T.spellPct / 100 + s.int * 0.012) * (cls.id === "witch" ? 1.2 : 1) * (cls.id === "assassin" ? 1.15 : 1);
+  { const _cw = player.equip.weapon; const _cwt = _cw && !_cw._reqFail ? (_cw.wtype || POE_DATA.inferWeaponType(_cw)) : null;
+    if (_cwt === "wand") s.spellMul *= 1.12;
+    else if (_cwt === "staff") s.spellMul *= 1.08; }
   s.physMul = 1 + T.physPct / 100 + (cls.id === "marauder" ? 0.15 : 0);
   s.elemMul = 1 + T.elemPct / 100 + affSum("elemd") / 100 + (cls.id === "witch" ? 0.18 : 0);
   s.allDmgMul = 1 + T.allDmgPct / 100 + (player.buffT > 0 ? 0.25 : 0);
@@ -1127,6 +1139,7 @@ function buildStatsImpl() {
 
   s.spd = 2.9 * (1 + s.ms / 100) * (player.buffT > 0 ? 1.4 : 1);
   s.atkSpd = 1 * (1 + s.as / 100) * (player.buffT > 0 ? 1.45 : 1);
+  if (T.fnLowlifeRage && player.hp < s.maxhp * 0.4) { s.spd *= 1.3; s.crit += 15; }
   return s;
 }
 
@@ -1136,6 +1149,8 @@ function conditionalDamageMul(tags, s, isTriggered = false) {
   const hpFrac = player.hp / Math.max(1, s.maxhp);
   if (s.cls === "marauder" && hpFrac < 0.6) m += 0.35;
   if (s.T.ks_bloodthirst && hpFrac < 0.5) m += 0.45;
+  if (s.T.fnStationary && (player.stillT || 0) >= 0.45) m += 0.25;
+  if (s.T.fnLowlifeRage && hpFrac < 0.4) m += 0.2;
   if (s.legKeys.has("martyr") && hpFrac < 0.5) m += 0.35;
   if (s.legKeys.has("abyss")) {
     // 对高血敌人额外增伤由具体命中目标判定，这里不重复算
@@ -1155,9 +1170,10 @@ function calcSkillSpec(slotIdx, opts = {}) {
   const has = id => sl.sup.indexOf(id) >= 0;
   let supDmgMul = 1, mpMul = 1, areaMul = 1;
   let critAdd = 0, critMulFactor = 1, critChanceFactor = 1;
-  let projBonus = 0, pierceBonus = (sk.id === "icespear" ? 1 : 0), chainsBonus = 0;
+  let projBonus = 0, pierceBonus = (sk.id === "icespear" ? 1 : 0) + (sk.basePierce || 0) + (s.T.fnPierce || 0), chainsBonus = 0;
   if (sk.id === "spark") chainsBonus = 2;
   if (sk.id === "arc") chainsBonus = 4;
+  if (s.T.fnChain) { if (sk.tags.includes("lightning")) chainsBonus += 1; if (sk.tags.includes("proj")) chainsBonus += 1; }
   let addFire = 0, addCold = 0, echoCount = 0, splash = 0, minionBonus = 0;
   const features = [];
 
@@ -1197,10 +1213,11 @@ function calcSkillSpec(slotIdx, opts = {}) {
   const cd = sk.cd > 0 ? Math.max(isAura ? 0.3 : 0.16, sk.cd * cdrMul * atkSpdMul) : 0.3;
   const mpCost = isAura ? 0 : Math.max(1, Math.round(sk.mp * mpMul));
 
-  const baseProj = sk.id === "lacerate" ? 3 : sk.id === "icespear" ? 5 : sk.id === "spark" ? 4 : 1;
+  const baseProj = sk.baseProj ? sk.baseProj : (sk.id === "lacerate" ? 3 : sk.id === "icespear" ? 5 : sk.id === "spark" ? 4 : 1);
   const projCount = sk.tags.includes("proj") ? Math.max(1, baseProj + s.projCount + projBonus) : 0;
 
-  let critChance = (s.crit + critAdd) * critChanceFactor;
+  let critChance = (s.crit + critAdd + (sk.baseCritAdd || 0)) * critChanceFactor;
+  if (sk.id === "shadow_strike") critChance += 12;
   if (sk.tags.includes("spell") && s.legKeys.has("voideye")) critChance += 15;
   critChance = Math.min(95, Math.max(0, critChance));
   const critMult = s.critMult * critMulFactor;
@@ -1382,6 +1399,10 @@ function playerAttackBuildImpl(m) {
   };
   const baseSpec = Object.assign({}, spec, { rawPerHit: s.dmg * conditionalDamageMul(spec.tags, s, false) });
   dealSkillDamage(m, baseSpec, 1, { lsScale: 1, s });
+  if (s.T && s.T.fnAtkArc && Math.random() < 0.35) {
+    castChainLightningAt(m.x, m.y, s.dmg * 0.85, 3, 0.85, s, false, null, true, false);
+    buildHitStats.fnAtkArcProcs = (buildHitStats.fnAtkArcProcs || 0) + 1;
+  }
   // 近战溅射
   const splashR = 1.2 * rangeBonus * (s.cls === "slayer" ? 1.3 : 1);
   for (const o of monsters) {
@@ -1399,6 +1420,16 @@ function castSlot(slotIdx, opts = {}) {
   if (!sl || !sl.skill) return false;
   const sk = SKILL_MAP[sl.skill];
   if (!sk) return false;
+  if (!POE_DATA.canSkillUseWeapon(sk, activeWeaponType())) {
+    if (!opts.held && !opts.isTriggered) {
+      if (performance.now() - (window.__poeWtToastT || 0) > 1200) {
+        window.__poeWtToastT = performance.now();
+        addFloater(player.x, player.y - 0.6, "武器不符：" + sk.name + " 需" + POE_DATA.skillWeaponLabel(sk), "#ffb86a", 13);
+        log("<span style='color:#ffb86a'>【" + sk.name + "】需要装备 " + POE_DATA.skillWeaponLabel(sk) + " 类武器才能释放（当前武器不符或未装备）</span>");
+      }
+    }
+    return false;
+  }
 
   if (sk.tags.includes("aura")) {
     if (opts.isTriggered) return false;
@@ -1431,6 +1462,11 @@ function castSlot(slotIdx, opts = {}) {
   if (spec.echoCount > 0 && !opts.isEcho && !opts.isTriggered) {
     const tgt = resolveAimTarget(spec, opts);
     pendingCasts.push({ t: 0.18, slotIdx, tx: tgt.tx, ty: tgt.ty, isEcho: true, free: true });
+  }
+  if (!opts.isEcho && !opts.isTriggered && !opts.free && s.T && s.T.fnPassiveEcho && sk.tags.includes("spell") && Math.random() < 0.22) {
+    const tgt2 = resolveAimTarget(spec, opts);
+    pendingCasts.push({ t: 0.33, slotIdx, tx: tgt2.tx, ty: tgt2.ty, isEcho: true, free: true });
+    buildHitStats.fnPassiveEchoProcs = (buildHitStats.fnPassiveEchoProcs || 0) + 1;
   }
   return true;
 }
@@ -1651,6 +1687,65 @@ function executeSkillEffect(spec, opts = {}) {
       sfx("buff"); log("你进入了<span style='color:#ff5a6a'>狂暴</span>状态！攻速、移速与伤害大幅提升。");
       break;
     }
+    case "bow_barrage": {
+      player.face = dirAng; player.atkAnim = 1;
+      sfx("swing"); sfx("fire", 0.5);
+      const cnt = Math.max(6, spec.projCount);
+      fireFanProjectiles(spec, dirAng, cnt, sk.hex || 0x8ef0a8, { spd: 21 * s.projSpdMul, r: 0.17, life: 0.95, aoe: spec.aoeR, pierce: Math.max(0, spec.pierce), chains: spec.chains });
+      break;
+    }
+    case "bow_snipe": {
+      player.face = dirAng; player.atkAnim = 1;
+      sfx("swing"); sfx("explode", 0.45);
+      flashLight(player.x, player.y, sk.hex || 0xc8ff8a, 30, 0.25);
+      fireFanProjectiles(spec, dirAng, Math.max(1, Math.min(spec.projCount, 3)), sk.hex || 0xc8ff8a, { spd: 30 * s.projSpdMul, r: 0.24, life: 1.05, aoe: spec.aoeR, pierce: Math.max(4, spec.pierce), chains: spec.chains });
+      break;
+    }
+    case "shadow_strike": {
+      const maxD = spec.castRange || 4.6;
+      const steps = Math.floor(maxD * 3);
+      let ex = player.x, ey = player.y;
+      for (let i = 1; i <= steps; i++) {
+        const d = i / 3;
+        const nx = player.x + Math.cos(dirAng) * d, ny = player.y + Math.sin(dirAng) * d;
+        if (!walkable(Math.floor(nx), Math.floor(ny))) break;
+        ex = nx; ey = ny;
+      }
+      const sx = player.x, sy = player.y;
+      ringFX(sx, sy, 0xd8a8ff, 1.6, 0.3);
+      for (const m of monsters.slice()) {
+        if (m.dead) continue;
+        const mdx = m.x - ex, mdy = m.y - ey;
+        if (Math.hypot(mdx, mdy) <= (spec.aoeR || 1.8) + (m.r || 0.3)) {
+          dealSkillDamage(m, spec, 1, { isTriggered: opts.isTriggered });
+        }
+      }
+      player.x = ex; player.y = ey; player.face = dirAng; player.path = []; player.target = null;
+      playerMesh.position.set(wx(ex), 0, wz(ey));
+      ringFX(ex, ey, 0xd8a8ff, (spec.aoeR || 1.8) * 1.25, 0.35);
+      spawnBurst(ex, ey, 0xd8a8ff, 22, 3);
+      slashFX(ex, ey, dirAng, 0xf0d8ff);
+      sfx("swing"); sfx("hit", 0.5);
+      break;
+    }
+    case "mace_slam": {
+      player.face = dirAng; player.atkAnim = 1;
+      const rSlam = spec.aoeR || 3.2;
+      ringFX(player.x, player.y, 0xffd070, rSlam, 0.45);
+      ringFX(player.x, player.y, 0xfff0b0, rSlam * 0.6, 0.3);
+      spawnBurst(player.x, player.y, 0xffd070, 30, 4);
+      flashLight(player.x, player.y, 0xffd070, 46, 0.35);
+      shake = Math.max(shake, 0.24);
+      sfx("explode", 0.65); sfx("swing", 0.7);
+      for (const m of monsters.slice()) {
+        if (m.dead) continue;
+        if (dist(m, player) <= rSlam + (m.r || 0.3)) {
+          dealSkillDamage(m, spec, 1, { isTriggered: opts.isTriggered });
+        }
+      }
+      castChainLightningAt(player.x, player.y, spec.rawPerHit * 0.55, 2 + spec.chains, 0.85, s, false, spec, !!opts.isTriggered, true);
+      break;
+    }
   }
 }
 
@@ -1715,6 +1810,10 @@ function updateProjectiles(dt) {
             const s = stats();
             const crit = CH(s.crit / 100);
             damageMonster(m, (p.dmg || 10) * (crit ? 1.8 : 1) * R(0.9, 1.1), crit, "#ff9a50");
+            if (p.basicAtk && s.T && s.T.fnAtkArc && Math.random() < 0.35) {
+              castChainLightningAt(p.x, p.y, (p.dmg || 10) * 0.85, 3, 0.85, s, false, null, true, false);
+              buildHitStats.fnAtkArcProcs = (buildHitStats.fnAtkArcProcs || 0) + 1;
+            }
           }
           // PoE 式结算顺序：直接命中 → 先穿透直飞（推出碰撞体）→ 穿透耗尽再连锁跳转新目标 → 均无剩余才爆炸/消散
           if ((p.pierce || 0) > 0) {
@@ -2143,6 +2242,16 @@ function updateAurasAndRegen(dt) {
 function hurtPlayerBuildImpl(dmg, src) {
   if (player.dead || gameState !== "play") return;
   const s = stats();
+  if (s.T && s.T.fnBlock) {
+    if (!player._fnBlockInit) { player._fnBlockInit = true; player.blockCharges = 1; player.blockRechargeT = 4; }
+    if ((player.blockCharges || 0) > 0) {
+      player.blockCharges--;
+      ringFX(player.x, player.y, 0xffe08a, 2.2, 0.4);
+      addFloater(player.x, player.y - 0.5, "圣光格挡!", "#ffe08a", 16);
+      buildHitStats.fnBlockProcs = (buildHitStats.fnBlockProcs || 0) + 1;
+      return;
+    }
+  }
   // 1. 游侠/装备闪避（闪避不受伤害也不累计 CWDT，符合 PoE）
   if (s.dodge > 0 && Math.random() * 100 < s.dodge) {
     addFloater(player.x, player.y - 0.4, "闪避", "#7affc8", 14);
@@ -2173,7 +2282,7 @@ function hurtPlayerBuildImpl(dmg, src) {
     return;
   }
 
-  player.esDelay = 2.5;
+  player.esDelay = (s.T && s.T.fnEsSteady) ? 0 : 2.5;
   // 5. 能量护盾优先吸收
   let hpLoss = incoming;
   if (player.shield > 0) {
@@ -2188,6 +2297,11 @@ function hurtPlayerBuildImpl(dmg, src) {
   spawnBurst(player.x, player.y, 0xa02020, 10, 2);
   if (hpLoss > 0 && floaters.length < 40) addFloater(player.x, player.y, "-" + Math.max(1, Math.round(hpLoss)), "#ff5040", 16);
   log("受到 " + (src || "敌人") + " 攻击 -" + Math.round(incoming));
+  if (s.T && s.T.fnThorns && (player.thornsIcd || 0) <= 0) {
+    player.thornsIcd = 0.8;
+    castChainLightningAt(player.x, player.y, s.dmg * 0.9, 3, 0.85, s, false, null, true, true);
+    buildHitStats.fnThornsProcs = (buildHitStats.fnThornsProcs || 0) + 1;
+  }
 
   // 6. 受伤时释放（CWDT）：按累计承伤（护盾+生命合计 incoming）达最大生命 12% 触发一次
   player.cwdtAcc = (player.cwdtAcc || 0) + incoming;
@@ -2264,6 +2378,27 @@ function onBuildMonsterKilled(m) {
       if (mn) { buildHitStats.legendProcs++; ringFX(m.x, m.y, 0x6ad8ff, 2, 0.4); }
     }
   }
+  if (s.T && s.T.fnKillNova && player && !player._killNovaLock) {
+    player._killNovaLock = true;
+    try {
+      ringFX(m.x, m.y, 0x7ad8ff, 2.6, 0.4);
+      for (const o of monsters.slice()) {
+        if (o.dead || o === m) continue;
+        if (Math.hypot(o.x - m.x, o.y - m.y) <= 2.6 + (o.r || 0.3)) {
+          o.slowT = Math.max(o.slowT || 0, 2);
+          damageMonster(o, Math.round(s.dmg * 0.8), false, "#7ad8ff");
+        }
+      }
+      buildHitStats.fnKillNovaProcs = (buildHitStats.fnKillNovaProcs || 0) + 1;
+    } finally { player._killNovaLock = false; }
+  }
+  if (s.T && s.T.fnCritMinion && m._lastHitCrit && (player.critMinionIcd || 0) <= 0) {
+    const curCount = minions.filter(x => !x.dead && x.life > 0).length;
+    if (curCount < 4 + s.extraMinions) {
+      const mn = spawnMinionAt(m.x, m.y, s.minionMul * 0.9, 16);
+      if (mn) { player.critMinionIcd = 1.2; ringFX(m.x, m.y, 0x6ad8ff, 2, 0.4); buildHitStats.fnCritMinionProcs = (buildHitStats.fnCritMinionProcs || 0) + 1; }
+    }
+  }
 }
 
 /* ---------------- 持续按键连发 / 定时器 / 召唤与领域更新（挂在主 update） ---------------- */
@@ -2278,6 +2413,25 @@ function updateBuildCombat(dt) {
   updateMonsterDots(dt);
   updateMinions(dt);
   updateAurasAndRegen(dt);
+  if (player.thornsIcd > 0) player.thornsIcd = Math.max(0, player.thornsIcd - dt);
+  if (player.critMinionIcd > 0) player.critMinionIcd = Math.max(0, player.critMinionIcd - dt);
+  if (player.moveFireT > 0) player.moveFireT = Math.max(0, player.moveFireT - dt);
+  const _ps = stats();
+  if (player.moving) player.stillT = 0; else player.stillT = (player.stillT || 0) + dt;
+  if (_ps.T && _ps.T.fnBlock) {
+    if (!player._fnBlockInit) { player._fnBlockInit = true; player.blockCharges = 1; player.blockRechargeT = 4; }
+    if ((player.blockCharges || 0) < 2) {
+      player.blockRechargeT = (player.blockRechargeT || 4) - dt;
+      if (player.blockRechargeT <= 0) { player.blockCharges = (player.blockCharges || 0) + 1; player.blockRechargeT = 4; }
+    }
+  }
+  if (_ps.T && _ps.T.fnLowlifeRage && player.hp > 0 && player.hp < _ps.maxhp * 0.4) {
+    player.hp = Math.min(_ps.maxhp, player.hp + _ps.maxhp * 0.015 * dt);
+  }
+  if (_ps.T && _ps.T.fnMoveFire && player.moving && (player.moveFireT || 0) <= 0 && !player.dead) {
+    player.moveFireT = 0.28;
+    spawnGroundZone(player.x, player.y, 1.5, "fire", 1.8, _ps.dmg * 0.55, { aoeR: 1.5, tags: ["fire", "ground"], critChance: 0, critMult: _ps.critMult, addFire: 0, addCold: 0, durMul: 1, rawPerHit: _ps.dmg * 0.55, chains: 0, pierce: 0, castRange: 1 }, true);
+  }
 
   // 法术回响延迟队列
   for (let i = pendingCasts.length - 1; i >= 0; i--) {
@@ -2349,13 +2503,14 @@ function tryBasicAttackOrMoveAtGround(wxPt, wyPt, isHold = false, mouseNdc = nul
   if (shiftHeld) {
     // Shift 原地攻击：不走位，朝鼠标方向攻击射程内敌人
     player.path = []; player.face = Math.atan2(wyPt - player.y, wxPt - player.x);
-    let best = mob || nearestMonsterInRange(3.4);
-    if (best && dist(best, player) < 3.4 && player.atkT <= 0) playerAttack(best);
+    const _br = basicAttackRange();
+    let best = mob || nearestMonsterInRange(_br);
+    if (best && dist(best, player) < _br && player.atkT <= 0) playerAttack(best);
     return;
   }
   if (mob) {
     player.target = mob; player.path = [];
-    if (dist(mob, player) < 1.85 && player.atkT <= 0) playerAttack(mob);
+    if (dist(mob, player) < basicAttackRange() && player.atkT <= 0) playerAttack(mob);
     return;
   }
   // 如果鼠标直接悬停在怪身上（射线拾取），即使离点 1 格外也锁定它
@@ -2391,7 +2546,7 @@ function handleMoveHold(dt) {
     }
     // 离光标足够近时停下，避免绕圈抖动
     if (Math.hypot(aimWorld.x - player.x, aimWorld.y - player.y) < 0.7) {
-      if (player.target && !player.target.dead && dist(player.target, player) < 1.85 && player.atkT <= 0) playerAttack(player.target);
+      if (player.target && !player.target.dead && dist(player.target, player) < basicAttackRange() && player.atkT <= 0) playerAttack(player.target);
       return;
     }
     if (moveHoldRepathT <= 0) {
@@ -2424,12 +2579,9 @@ function onStartGameBuild(fresh) {
   if (fresh) {
     clearMinionsAndGrounds();
     heldInputs.clear();
-    player.slots = defaultLoadoutForClass(player.cls);
-    player.binds = defaultBindsForClass(player.cls);
-    const cls = CLASSES[player.cls] || CLASSES.slayer;
-    if (cls.startWeapon) player.equip.weapon = { uid: 0, slot: "weapon", rar: 0, ilvl: 1, name: cls.startWeapon, base: cls.startWeapon, dmg: 9, aff: [], gold: 5 };
+    applyFreshStartBuildState();
     recalc(true);
-    log("欢迎来到 Build 沙盒：左键移动/普攻，右键技能，中键控场。按 <b style='color:#ffd86a'>K</b> 打开技能连携、自由改键与星盘天赋！");
+    log("欢迎来到星辉秘境：左键移动/普攻（持弓·魔杖为远程普攻），Q 药水。按 <b style='color:#ffd86a'>I</b> 打开装备台，把背包里的技能石镶进装备孔即可学会技能；按 <b style='color:#ffd86a'>K</b> 打开技能/星盘构筑。");
   } else {
     clearMinionsAndGrounds();
     heldInputs.clear();
@@ -2473,6 +2625,7 @@ function grantLegendForBuild(key, p = player) {
     if (p.inv.length < 20) p.inv.push(old);
     else spawnDrop({ kind: "item", item: old, x: p.x + 0.4, y: p.y });
   }
+  try { if (it.slot === "weapon" && !it.wtype) it.wtype = POE_DATA.inferWeaponType(it.base || it.name); POE_DATA.finalizeGeneratedItem(it, poeDeps()); it.req = {}; } catch (e) {}
   p.equip[L.slot] = it;
   recalc(true);
   if (p.invPanel !== undefined && $("invPanel").style.display === "block") renderInv();
@@ -2482,6 +2635,7 @@ function grantLegendForBuild(key, p = player) {
 function grantSkillToSlotBuild(slotIdx, skillId) {
   normalizeLight(player);
   if (!SKILL_MAP[skillId]) return false;
+  player._gearDriven = false;
   const sl = player.slots[slotIdx];
   sl.skill = skillId;
   const sk = SKILL_MAP[skillId];
@@ -2493,13 +2647,19 @@ function grantSkillToSlotBuild(slotIdx, skillId) {
   // 二次校验两个辅助互不重名
   if (sl.sup[0] && sl.sup[0] === sl.sup[1]) sl.sup[1] = null;
   if (!sk.tags.includes("aura")) sl.on = false;
+  if (!inputsForAction(slotIdx, player).length && !sk.tags.includes("aura")) {
+    const cands = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "KeyE", "KeyF", "KeyT", "KeyG", "KeyZ", "KeyX", "KeyV"];
+    for (const k of cands) { if (!RESERVED_BIND_CODES.has(k) && player.binds[k] === undefined && rebindInput(k, slotIdx, player).ok) break; }
+  }
+  player._socketSig = POE_DATA.computeSocketGemSig(player, poeDeps());
   buildSkillBar();
   return true;
 }
 function equipSupportToSlotBuild(slotIdx, supIdx, supId) {
   normalizeLight(player);
+  player._gearDriven = false;
   if (supIdx !== 0 && supIdx !== 1) return { ok: false, why: "辅助孔位错误" };
-  if (!supId) { player.slots[slotIdx].sup[supIdx] = null; buildSkillBar(); return { ok: true }; }
+  if (!supId) { player.slots[slotIdx].sup[supIdx] = null; player._socketSig = POE_DATA.computeSocketGemSig(player, poeDeps()); buildSkillBar(); return { ok: true }; }
   const sl = player.slots[slotIdx];
   const sp = SUPPORT_MAP[supId];
   const sk = sl.skill ? SKILL_MAP[sl.skill] : null;
@@ -2507,6 +2667,7 @@ function equipSupportToSlotBuild(slotIdx, supIdx, supId) {
   const r = supDefAllowCheck(sp, sk, sl.sup[supIdx === 0 ? 1 : 0]);
   if (r !== true) return { ok: false, why: r };
   sl.sup[supIdx] = supId;
+  player._socketSig = POE_DATA.computeSocketGemSig(player, poeDeps());
   buildSkillBar();
   return { ok: true };
 }
@@ -2523,6 +2684,8 @@ function switchPlayerClass(clsId, keepBuild = false) {
   if (!keepBuild) {
     player.slots = defaultLoadoutForClass(clsId);
     player.binds = defaultBindsForClass(clsId);
+    player._gearDriven = false;
+    player._socketSig = POE_DATA.computeSocketGemSig(player, poeDeps());
   }
   // 清除不再适用的光环开启状态与旧蓝上限
   normalizeBuildState(player);
@@ -2692,7 +2855,7 @@ function update(dt){
     if(m.dead)player.target=null;
     else{
       const d=dist(m,player);
-      if(d<=1.5){player.path=[];
+      const _br=basicAttackRange(); if(d<=_br){player.path=[];
         if(player.atkT<=0)playerAttack(m);}
       else if(!player.path.length||player.repathT<=0){
         player.path=smoothPath(player.x,player.y,findPath(player.x,player.y,m.x,m.y));player.repathT=.6;}
@@ -3641,7 +3804,8 @@ function makeDropMesh(d){
     let icon;
     const mat=stdMat(c.getHex(),.7,.35,c.getHex(),.6);
     const slot=d.item.slot;
-    if(slot==="weapon"){icon=new THREE.Group();icon.add(box(.07,.7,.03,mat,0,0,0));icon.add(box(.24,.05,.06,mat,0,-.25,0));}
+    if(d.item.isGem){icon=new THREE.Mesh(new THREE.OctahedronGeometry(.28,0),mat);}
+    else if(slot==="weapon"){icon=new THREE.Group();icon.add(box(.07,.7,.03,mat,0,0,0));icon.add(box(.24,.05,.06,mat,0,-.25,0));}
     else if(slot==="ring"){icon=new THREE.Mesh(new THREE.TorusGeometry(.2,.06,8,16),mat);}
     else if(slot==="amulet"){icon=sph(.18,mat);}
     else{icon=box(.4,.4,.12,mat);}
@@ -4177,6 +4341,7 @@ function log(html,keep=false){
 }
 function flashDepth(txt){const el=$("levelFlash");el.textContent=txt;el.style.opacity=1;setTimeout(()=>el.style.opacity=0,1800);}
 function togglePanel(id){
+  if (id === "charPanel") id = "invPanel";
   const el=$(id),show=el.style.display!=="block";
   $("invPanel").style.display="none";$("charPanel").style.display="none";
   if($("buildPanel"))$("buildPanel").style.display="none";
@@ -4221,29 +4386,19 @@ function makeSlot(it,onClick,cmp=true){
   }
   return d;
 }
-function renderInv(){
-  const eq=$("equipRow");eq.innerHTML="";
-  for(const s in SLOTS){
-    const it=player.equip[s];
-    const d=makeSlot(it,()=>{
-      if(player.inv.length>=20){log("背包已满");return;}
-      player.inv.push(it);delete player.equip[s];recalc();renderInv();sfx("pickup");
-    },false);
-    if(!it){d.innerHTML=`<span style="opacity:.3;font-size:16px">${SLOTS[s].ico}</span>`;d.title=SLOTS[s].name;}
-    eq.appendChild(d);
-  }
-  const g=$("invGrid");g.innerHTML="";
-  for(let i=0;i<20;i++){
-    const it=player.inv[i];
-    if(it)g.appendChild(makeSlot(it,()=>{
-      player.inv.splice(player.inv.indexOf(it),1);
-      const old=player.equip[it.slot];if(old)player.inv.push(old);
-      player.equip[it.slot]=it;recalc();renderInv();sfx("pickup");
-      log("装备了 <span style='color:"+RARITY[it.rar].color+"'>"+it.name+"</span>");
-    }));
-    else{const d=document.createElement("div");d.className="slot empty";g.appendChild(d);}
-  }
+function renderInv() {
+  normalizeLight(player);
+  if (!player.inv) player.inv = [];
+  if (player.inv.length > POE_INV_MAX) player.inv.length = POE_INV_MAX;
+  const s = stats();
+  const ip = $("invPanel");
+  const wrap = document.createElement("div");
+  wrap.className = "poeHubWrap";
+  wrap.innerHTML = POE_UI.renderEquipHubHtml(poeHubCtx(s));
+  ip.innerHTML = "";
+  ip.appendChild(wrap);
 }
+
 $("sellWhite").addEventListener("click",()=>sellRarity(0));
 $("sellBlue").addEventListener("click",()=>sellRarity(1));
 function sellRarity(r){
@@ -4323,6 +4478,8 @@ function anyBuildBlocking() {
   if (rebindCapture) return true;
   const bp = document.getElementById("buildPanel");
   if (bp && bp.style.display === "block") return true;
+  const ip = document.getElementById("invPanel");
+  if (ip && ip.style.display === "block") return true;
   return false;
 }
 
@@ -4404,6 +4561,7 @@ function supportTooltipHtml(sp, reason = null, slotSk = null) {
 }
 
 function talentTooltipHtml(id) {
+  try { const _ph = poeRenderTalentTooltip(id); if (_ph) return _ph; } catch (e) {}
   const n = TALENT_MAP[id];
   if (!n) return "";
   const lit = (player.talents || []).indexOf(id) >= 0;
@@ -4461,6 +4619,7 @@ function buildSkillBar() {
       } else {
         const isAura = sk.tags.includes("aura");
         if (isAura && sl.on) d.classList.add("auraOn");
+        if (!POE_DATA.canSkillUseWeapon(sk, activeWeaponType())) d.classList.add("wMismatch");
         d.innerHTML = `<div class="skGlow" style="background:radial-gradient(circle at 50% 40%,${sk.color},transparent 74%)"></div>
           ${isAura ? `<span class="auraDot"></span>` : ""}
           <span class="key">${primaryBindLabelForAction(i)}</span>
@@ -4482,7 +4641,7 @@ function buildSkillBar() {
       });
       d.addEventListener("pointerenter", e => {
         const sk2 = sl.skill ? SKILL_MAP[sl.skill] : null;
-        if (!sk2) { showBuildTip(`<div class="btTitle">空技能槽 ${i + 1}</div><div class="btLine">当前未放入主动技能石。点击下方按钮或按 K 打开技能构筑面板放入技能。</div><div class="btSub" style="color:#e8c878">左键打开技能库 · 右键也可打开</div>`, e.clientX, e.clientY); return; }
+        if (!sk2) { showBuildTip(`<div class="btTitle">空技能槽 ${i + 1}</div><div class="btLine">空技能槽：把技能石镶进身上装备的孔位即可自动获得技能（按 I 打开装备台镶嵌，或按 K 在技能页研习技能石）。</div><div class="btSub" style="color:#e8c878">左键打开技能库 · 右键也可打开</div>`, e.clientX, e.clientY); return; }
         const bindsTxt = inputsForAction(i, player).map(inputLabel).join(" / ") || "未绑定按键";
         showBuildTip(skillTooltipHtml(sk2, calcSkillSpec(i), `绑定键位：${bindsTxt} · 左键释放 · 右键打开连携面板`), e.clientX, e.clientY);
       });
@@ -4601,7 +4760,7 @@ function triggerInputAction(code, extra = {}) {
     const shiftHeld = heldInputs.has("ShiftLeft") || heldInputs.has("ShiftRight");
     if (mob && !shiftHeld) {
       player.target = mob; player.path = []; player.repathT = 0;
-      if (dist(mob, player) < 1.85 && player.atkT <= 0) playerAttack(mob);
+      if (dist(mob, player) < basicAttackRange() && player.atkT <= 0) playerAttack(mob);
       return;
     }
     tryBasicAttackOrMoveAtGround(w.x, w.y, false, (extra.nx !== undefined && !mob) ? { nx: extra.nx, ny: extra.ny } : null);
@@ -4778,109 +4937,7 @@ function toastBarHtml() {
 }
 
 function renderSkillsPageHtml() {
-  normalizeLight(player);
-  const selSl = player.slots[buildSelectedSlot];
-  const selSk = selSl.skill ? SKILL_MAP[selSl.skill] : null;
-  const curSocketSup = selSl.sup[buildSupportSocket];
-  let h = toastBarHtml();
-  h += `<div class="bpHint" style="margin-bottom:10px">💡 每个技能槽可装入 <b>1 颗主动技能石 + 最多 2 颗辅助宝石</b>，辅助石会真实改变技能形态与伤害（多重投射、连锁弹射、法术回响、暴击时释放 CoC、受伤时释放 CWDT 等）。<b>右键点击底部技能栏图标</b>可直接跳到这里调整该槽。</div>`;
-  h += `<div class="bpTwoCol"><div>`; // 左列：8 个槽位
-  for (let i = 0; i < 8; i++) {
-    const sl = player.slots[i];
-    const sk = sl.skill ? SKILL_MAP[sl.skill] : null;
-    const binds = inputsForAction(i, player).map(shortBind).join(" / ") || "未绑";
-    const isSel = i === buildSelectedSlot;
-    const isAura = sk && sk.tags.includes("aura");
-    const supGem = (idx) => {
-      const sid = sl.sup[idx];
-      const selCls = (isSel && buildSupportSocket === idx) ? " socketPickSel" : "";
-      if (sid && SUPPORT_MAP[sid]) {
-        return `<span data-socketpick="${idx}" data-slot="${i}" title="选择此辅助孔位" class="socketWrap${selCls}" style="display:inline-flex">${skillGemHtml(SUPPORT_MAP[sid].color, SUPPORT_MAP[sid].ico, true)}</span>`;
-      }
-      return `<span data-socketpick="${idx}" data-slot="${i}" class="socketEmpty${selCls}" title="空辅助孔：点击后到右侧选辅助宝石镶嵌">+</span>`;
-    };
-    h += `<div class="slotCard${isSel ? " sel" : ""}${isAura && sl.on ? " auraOnCard" : ""}" data-slotcard="${i}">
-      <div class="scIdx">${i + 1}</div>
-      ${sk ? skillGemHtml(sk.color, sk.ico) : `<span class="gemHex" style="background:#2a2319;color:#6c5d44"><span class="glyph">◇</span></span>`}
-      <div class="scMain">
-        <div class="scNameRow">
-          <span class="scName" style="${sk ? "color:" + sk.color : "color:#8c7d64"}">${sk ? sk.name : "空技能槽"}</span>
-          ${sk ? sk.tags.slice(0, 3).map(t => `<span class="scTag">${SKILL_ICO_TAG(t)}</span>`).join("") : ""}
-          ${isAura && sl.on ? `<span class="scTag" style="color:#ffd86a;border-color:#ffd86a">光环运行中</span>` : ""}
-        </div>
-        <div class="scSupRow">
-          <span class="bpMiniNote">辅助孔：</span>${supGem(0)}${supGem(1)}
-          ${sl.sup[0] || sl.sup[1] ? `<span class="bpMiniNote" style="color:#8ee8a0">${sl.sup.filter(Boolean).map(id => SUPPORT_MAP[id].short).join(" + ")}</span>` : `<span class="bpMiniNote">未镶嵌（点击右侧宝石加连携）</span>`}
-        </div>
-      </div>
-      <div class="scBtns">
-        <span class="scKeyPill" title="当前绑定输入">${binds}</span>
-        <div style="display:flex;gap:4px">
-          ${isAura ? `<button class="bpBtn sm ${sl.on ? "danger" : "gold"}" data-act="aura" data-slot="${i}">${sl.on ? "关光环" : "开光环"}</button>` : ""}
-          <button class="bpBtn sm" data-act="rebind" data-target="${i}">改键</button>
-        </div>
-      </div>
-    </div>`;
-  }
-  h += `</div><div>`; // 右列：宝石库 + 预览
-  // 主技能库
-  h += `<div class="pickerBox"><div class="bpSectionTitle" style="margin-top:0">主动技能石库 <span style="font-size:11px;color:#a89a7c">→ 装入槽位 ${buildSelectedSlot + 1}${selSk ? "（当前：" + selSk.name + "）" : ""}</span></div>`;
-  h += `<div class="gemGrid">`;
-  for (const sk of SKILL_DEFS) {
-    const on = selSl.skill === sk.id;
-    h += `<div class="gemItem${on ? " on" : ""}" data-gem="${sk.id}" data-tipkind="skill">
-      ${skillGemHtml(sk.color, sk.ico)}<span class="gName">${sk.name}</span><span class="gTag">${sk.tags.slice(0, 2).map(t => SKILL_ICO_TAG(t)).join("·")}</span></div>`;
-  }
-  h += `</div></div>`;
-
-  // 辅助宝石库
-  h += `<div class="pickerBox"><div class="bpSectionTitle" style="margin-top:0">辅助宝石库 <span style="font-size:11px;color:#8ee8a0">→ 镶嵌到槽位 ${buildSelectedSlot + 1} 的第 ${buildSupportSocket + 1} 辅助孔</span></div>`;
-  h += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-    <span class="bpMiniNote">选择目标孔位：</span>
-    <button class="bpBtn sm ${buildSupportSocket === 0 ? "gold" : ""}" data-set-socket="0">辅助孔 1${selSl.sup[0] ? "（已装:" + SUPPORT_MAP[selSl.sup[0]].short + "）" : "（空）"}</button>
-    <button class="bpBtn sm ${buildSupportSocket === 1 ? "gold" : ""}" data-set-socket="1">辅助孔 2${selSl.sup[1] ? "（已装:" + SUPPORT_MAP[selSl.sup[1]].short + "）" : "（空）"}</button>
-    ${curSocketSup ? `<button class="bpBtn sm danger" data-clear-sup="1">卸下孔 ${buildSupportSocket + 1} 的【${SUPPORT_MAP[curSocketSup].name}】</button>` : ""}
-  </div>`;
-  h += `<div class="gemGrid">`;
-  const otherSocketSup = selSl.sup[buildSupportSocket === 0 ? 1 : 0];
-  for (const sp of SUPPORT_DEFS) {
-    let reason = null;
-    if (!selSk) reason = "请先在上方选择一颗主动技能石";
-    else {
-      const r = supDefAllowCheck(sp, selSk, otherSocketSup);
-      if (r !== true) reason = r;
-    }
-    const on = curSocketSup === sp.id;
-    const labelSub = reason ? `<span class="gTag" style="color:#ff9a80">${reason.slice(0, 7)}…</span>` : `<span class="gTag">蓝耗×${sp.mpMul}</span>`;
-    h += `<div class="gemItem${on ? " on" : ""}${reason ? " dis" : ""}" data-sup="${sp.id}" data-reason="${reason || ""}">
-      ${skillGemHtml(sp.color, sp.ico, true)}<span class="gName">${sp.name}</span>${labelSub}</div>`;
-  }
-  h += `</div><div class="bpMiniNote" style="margin-top:6px">灰掉的宝石代表与当前主技能不兼容（点击可查看原因），不会静默失效。</div></div>`;
-
-  // 实战面板数值预览
-  h += `<div class="pickerBox" style="margin-bottom:0"><div class="bpSectionTitle" style="margin-top:0;color:#9fe0ff">槽位 ${buildSelectedSlot + 1} · 实时实战面板</div>`;
-  if (selSk) {
-    const sp = calcSkillSpec(buildSelectedSlot);
-    h += `<div class="bpMiniNote">${selSk.name} · ${selSk.tags.map(t => SKILL_ICO_TAG(t)).join(" / ")}</div>`;
-    h += `<div class="specGrid">`;
-    h += `<div>蓝耗：<b>${sp.isAura ? "保留型" : sp.mpCost + "（基础 " + selSk.mp + "）"}</b></div>`;
-    h += `<div>冷却：<b>${sp.isAura ? "开关切换" : sp.cd.toFixed(2) + "s"}</b></div>`;
-    if (sp.isMinion) h += `<div>幽魂上限：<b>${sp.minionCap} 只</b></div><div>召唤伤害倍率：<b>×${sp.minionDmgMul.toFixed(2)}</b></div>`;
-    else if (!sp.isAura && !selSk.tags.includes("buff")) {
-      h += `<div>均伤/次（未计暴击）：<b>${Math.round(sp.rawPerHit)}</b></div><div>暴击率 / 暴伤：<b>${sp.critChance.toFixed(1)}% / ${sp.critMult.toFixed(2)}×</b></div>`;
-      if (sp.projCount) h += `<div>投射物数量：<b>${sp.projCount} 枚</b></div>`;
-      if (sp.aoeR) h += `<div>有效范围半径：<b>${sp.aoeR.toFixed(2)} 格</b></div>`;
-    }
-    if (sp.isAura) h += `<div>当前总保留法力：<b>${stats().resMp} / ${stats().maxmp}</b></div><div>光环保留效率：<b>+${stats().resEff}%</b></div>`;
-    h += `</div>`;
-    if (sp.features.length) h += `<div>${sp.features.map(f => `<span class="specFeat">${f}</span>`).join("")}</div>`;
-    else if (!(player.slots[buildSelectedSlot] && player.slots[buildSelectedSlot].sup && player.slots[buildSelectedSlot].sup.some(Boolean))) h += `<div class="bpMiniNote">尚未镶嵌辅助宝石。试着加一颗「多重投射」或「法术回响」看看数值变化！</div>`;
-  } else {
-    h += `<div class="bpMiniNote">该槽位为空，从上方主动技能石库点击一颗宝石即可装备。</div>`;
-  }
-  h += `</div>`;
-  h += `</div></div>`; // right, twoCol
-  return h;
+  return POE_UI.renderPoeSkillsPageHtml(poeSkillsPageCtx());
 }
 
 function renderBindsPageHtml() {
@@ -4959,7 +5016,7 @@ function renderClassPageHtml() {
   h += `</div>`;
 
   // 3. 星盘天赋
-  h += `<div class="bpSectionTitle">✦ 星盘天赋树 <span class="bpMiniNote" style="font-size:13px;color:#9fe0ff">可用天赋点：<b style="color:#ffd86a;font-size:15px">${player.talentPoints}</b> · 已点亮 ${player.talents.length}/32</span></div>`;
+  h += `<div class="bpSectionTitle">✦ 星盘天赋树 <span class="bpMiniNote" style="font-size:13px;color:#9fe0ff">可用天赋点：<b style="color:#ffd86a;font-size:15px">${player.talentPoints}</b> · 已点亮 ${poeTalentLitCount(player)}/${TALENT_NODES.filter(n=>!n.isStart).length}</span></div>`;
   h += `<div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:9px;align-items:center">
     <button class="bpBtn gold sm" data-act="giftal">沙盒补给：+10 天赋点</button>
     <button class="bpBtn sm" data-act="resettal">重置星盘（全额返还天赋点）</button>
@@ -4997,51 +5054,7 @@ function renderClassPageHtml() {
 }
 
 function renderTalentSvgHtml() {
-  let s = `<svg id="talentSvg" viewBox="0 0 1000 580" xmlns="http://www.w3.org/2000/svg">`;
-  // 背景装饰星点（确定性伪随机，避免每次重绘闪烁）
-  for (let i = 0; i < 90; i++) {
-    const x = (i * 137.5) % 990 + 5, y = (i * 89.3) % 570 + 5;
-    const r = (i % 3) * 0.35 + 0.5;
-    s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="#8fa8e8" opacity="0.22"/>`;
-  }
-  // 中心秘境徽记
-  s += `<circle cx="500" cy="290" r="56" fill="none" stroke="#4a3f66" stroke-width="1.2" stroke-dasharray="3 5" opacity="0.55"/>`;
-  s += `<circle cx="500" cy="290" r="36" fill="rgba(40,30,60,0.35)" stroke="#8a72c8" stroke-width="1.2" opacity="0.8"/>`;
-  s += `<text x="500" y="286" text-anchor="middle" fill="#cbb8f8" font-size="13" font-weight="700">星 辉</text><text x="500" y="304" text-anchor="middle" fill="#9a88c8" font-size="11">星盘天赋</text>`;
-  // 星座标题
-  const titles = [
-    { x: 70, y: 115, t: "赤 刃 · 物理狂怒", c: TALENT_GROUP_COLOR.blade },
-    { x: 930, y: 115, t: "风 羽 · 弹幕锐眼", c: TALENT_GROUP_COLOR.wind },
-    { x: 70, y: 492, t: "星 蓝 · 奥术护盾", c: TALENT_GROUP_COLOR.star },
-    { x: 930, y: 492, t: "秘 金 · 光环触发", c: TALENT_GROUP_COLOR.rune }
-  ];
-  for (const t of titles) s += `<text x="${t.x}" y="${t.y}" text-anchor="middle" fill="${t.c}" font-size="14" font-weight="700" opacity="0.9">${t.t}</text>`;
-
-  const litSet = new Set(player.talents || []);
-  // 连线
-  for (const n of TALENT_NODES) {
-    for (const r of n.req) {
-      const p = TALENT_MAP[r];
-      if (!p) continue;
-      const on = litSet.has(n.id) && litSet.has(r);
-      s += `<line class="tlink${on ? " on" : ""}" x1="${p.x}" y1="${p.y}" x2="${n.x}" y2="${n.y}"/>`;
-    }
-  }
-  // 节点
-  for (const n of TALENT_NODES) {
-    const on = litSet.has(n.id);
-    const c = canAllocTalent(n.id, player);
-    const col = TALENT_GROUP_COLOR[n.group];
-    const r = n.keystone ? 19 : 12;
-    s += `<g class="tnode${on ? " on" : ""}${c.ok ? " okable" : ""}${n.keystone ? " keystone" : ""}" data-tal="${n.id}">`;
-    if (n.keystone) s += `<circle cx="${n.x}" cy="${n.y}" r="${r + 6}" fill="none" stroke="${on ? col : "#4e5d80"}" stroke-width="1" opacity="0.55"/>`;
-    s += `<circle class="ring" cx="${n.x}" cy="${n.y}" r="${r}" style="${on ? `fill:#2a2212;stroke:${col}` : ""}"/>`;
-    s += `<text x="${n.x}" y="${n.y + (n.keystone ? 5 : 4)}" text-anchor="middle" font-size="${n.keystone ? 15 : 11}" fill="${on ? col : (c.ok ? "#dce8ff" : "#7b8db0")}" font-weight="700">${n.keystone ? "✦" : (c.ok && !on ? "·" : (on ? "✓" : ""))}</text>`;
-    s += `<text class="tLab" x="${n.x}" y="${n.y + r + 14}">${n.name}</text>`;
-    s += `</g>`;
-  }
-  s += `</svg>`;
-  return s;
+  return poeRenderTalentSvg();
 }
 
 /* ---------------- Build 面板事件委派（只在 initBuildSystem 绑定一次） ---------------- */
@@ -5049,6 +5062,16 @@ function onBuildPanelClick(e) {
   const t = e.target;
   if (!t || !t.closest) return;
   const bp = $("buildPanel");
+  const _poeX = t.closest("[data-poe-x]");
+  if (_poeX) { if (poeUiPoeXAction(_poeX)) return; }
+  const _poeGem = t.closest("[data-poe-gem]");
+  if (_poeGem) { poeUiPickSkillGem(_poeGem.dataset.poeGem); return; }
+  const _poeSup = t.closest("[data-poe-sup]");
+  if (_poeSup) { poeUiPickSupport(_poeSup.dataset.poeSup); return; }
+  const _poeClearSup = t.closest("[data-poe-clearsup]");
+  if (_poeClearSup) { poeUiClearSupport(); return; }
+  const _poeOpenHub = t.closest("[data-poe-hubopen]");
+  if (_poeOpenHub) { $("buildPanel").style.display = "none"; $("invPanel").style.display = "block"; renderInv(); return; }
 
   const tabBtn = t.closest("[data-bptab]");
   if (tabBtn) { buildPanelTab = tabBtn.dataset.bptab; buildToastText = ""; renderBuildPanel(); return; }
@@ -5150,6 +5173,766 @@ function onBuildPanelClick(e) {
   }
 }
 
+/* =========================================================================
+   星辉秘境 PoE 构筑运行时（本文件内容会被构建器原样注入主模块作用域）
+   - 装备孔驱动技能（技能石 / 辅助石镶嵌进装备孔 → 学会技能 / 连携强化）
+   - 共享星盘（6 职业出发点 + 跨区绕路）由 lp-poe-data.js 提供数据逻辑
+   - 武器类型决定技能能否释放；装备有力量/敏捷/智慧属性需求
+   - 吃鸡式装备台：左侧装备栏 + 右侧背包（由 lp-poe-ui.js 渲染）
+   ========================================================================= */
+
+const POE_HUB = {
+  selWhere: "equip", selKey: "weapon", msg: "", msgErr: false, filter: "all",
+  prefGemUid: 0, targetSockIdx: -1, sockIdxIdx: 0, targetEq: "auto", uiState: { targetEq: "auto" }
+};
+let _poeInited = false;
+let _poeSyncing = false;
+let _poeGearGroupsCache = [];
+const POE_INV_MAX = 20;
+
+function poeDeps() { return { SKILL_MAP, SUPPORT_MAP, canSupport }; }
+function poeToastHtml() { return (typeof toastBarHtml === "function") ? toastBarHtml() : ""; }
+
+/* ---------------- 属性需求与武器判定 ---------------- */
+// 标记装备 _reqFail（不依赖 stats()，防递归）；力敏智来自：属性点 + 职业加成 + 天赋（+ 未失败装备的力敏智词缀，两遍收敛）
+function poeMarkReqFailsImpl(cls, T) {
+  if (!player) return;
+  const c = cls || CLASSES[player.cls] || CLASSES.slayer;
+  const b = c.bonus || {};
+  const t = T || {};
+  const base = {
+    str: (player.str || 10) + (b.str || 0) + (t.str || 0),
+    dex: (player.dex || 10) + (b.dex || 0) + (t.dex || 0),
+    int: (player.int || 10) + (b.int || 0) + (t.int || 0)
+  };
+  let attrs = base;
+  for (let pass = 0; pass < 3; pass++) {
+    const add = { str: 0, dex: 0, int: 0 };
+    for (const k in player.equip) {
+      const it = player.equip[k];
+      if (!it || it.isGem) continue;
+      if (it.slot === "weapon" && !it.wtype) it.wtype = POE_DATA.inferWeaponType(it);
+      if (!it.req) it.req = (it.slot === "weapon" && it.wtype && !it.arch) ? POE_DATA.computeItemReq(it) : POE_DATA.computeItemReq(it);
+      const ok = pass === 0 ? true : POE_DATA.isItemReqMet(it, attrs);
+      it._reqFail = !ok;
+      if (ok && Array.isArray(it.aff)) {
+        for (const a of it.aff) {
+          if (a.k === "str" || a.k === "dex" || a.k === "int") add[a.k] += a.v;
+        }
+      }
+    }
+    attrs = { str: base.str + add.str, dex: base.dex + add.dex, int: base.int + add.int };
+  }
+  for (const k in player.equip) {
+    const it = player.equip[k];
+    if (!it || it.isGem) continue;
+    it._reqFail = !POE_DATA.isItemReqMet(it, attrs);
+  }
+}
+
+// 当前手持武器类型（武器未穿 / 属性不达标 / 未识别 → null）
+function activeWeaponType() {
+  if (!player || !player.equip) return null;
+  const w = player.equip.weapon;
+  if (!w || w.isGem) return null;
+  if (w._reqFail) return null;
+  // 复用 stats 内的需求判定：若 stats 尚未跑过本轮，主动确认一次
+  if (w.req && typeof w.req === "object") {
+    const s = stats();
+    const attrs = { str: s.str, dex: s.dex, int: s.int };
+    if (!POE_DATA.isItemReqMet(w, attrs)) return null;
+  }
+  return w.wtype || POE_DATA.inferWeaponType(w);
+}
+
+function poeBasicRangeForWeapon(wt) {
+  if (wt === "bow") return 10.5;
+  if (wt === "wand" || wt === "staff") return 9.5;
+  return 1.85;
+}
+function basicAttackRange() { return poeBasicRangeForWeapon(activeWeaponType()); }
+
+/* ---------------- 装备/宝石标准化辅助 ---------------- */
+function poeFinalizeItem(it) {
+  if (!it || it.isGem) return it;
+  const deps = poeDeps();
+  if (it.slot === "weapon" && !it.wtype) it.wtype = POE_DATA.inferWeaponType(it.base || it.name);
+  POE_DATA.normalizeItemSockets(it, deps);
+  if (it.slot !== "weapon" && !it.arch) POE_DATA.finalizeGeneratedItem(it, deps);
+  if (!it.req) {
+    const deps2 = deps;
+    // 先由 slot 决定 arch（饰品 none），再算需求
+    if (it.slot !== "weapon" && !it.arch) it.arch = POE_DATA.rollArmorArch(it.slot);
+    it.req = POE_DATA.computeItemReq(it);
+  }
+  return it;
+}
+
+/* ---------------- 装备孔驱动技能 ---------------- */
+function poeAutoBindSlot(i) {
+  const sl = player.slots && player.slots[i];
+  if (!sl || !sl.skill) return null;
+  const ex = inputsForAction(i, player);
+  if (ex.length) return ex[0];
+  const sk = SKILL_MAP[sl.skill];
+  if (sk && sk.tags.includes("aura")) return null; // 光环为开关型，不需要常驻快捷键
+  const cands = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "KeyE", "KeyF", "KeyT", "KeyG", "KeyZ", "KeyX", "KeyV"];
+  for (const k of cands) {
+    if (RESERVED_BIND_CODES.has(k)) continue;
+    if (player.binds && player.binds[k] !== undefined) continue;
+    const r = rebindInput(k, i, player);
+    if (r.ok) return k;
+  }
+  const fb = fallbackKeyForAction(i, player.binds || {});
+  const r2 = rebindInput(fb, i, player);
+  return r2.ok ? fb : null;
+}
+function remapSlotBinds(oldSlots, newSlots) {
+  const b = player.binds || (player.binds = {});
+  for (const k of Object.keys(b)) {
+    if (typeof b[k] !== "number") continue;
+    const oldSl = oldSlots[b[k]];
+    if (!oldSl || !oldSl.skill) { delete b[k]; continue; }
+    const nIdx = newSlots.findIndex(x => x && x.skill === oldSl.skill);
+    if (nIdx >= 0) b[k] = nIdx; else delete b[k];
+  }
+}
+
+// 由当前已穿戴且属性达标的装备孔宝石重建 8 个技能槽（PoE：技能来自装备孔）
+function syncSkillSlotsFromGear(force) {
+  if (!player || _poeSyncing) return false;
+  if (!force && !player._gearDriven) return false;
+  const deps = poeDeps();
+  const sig = POE_DATA.computeSocketGemSig(player, deps);
+  if (!force && player._socketSig === sig) return false;
+  const s = stats();
+  const attrs = { str: s.str, dex: s.dex, int: s.int };
+  const groups = POE_DATA.collectEquippedSocketGroups(player, attrs, deps);
+  if (!groups.length && !player._gearDriven) { player._socketSig = sig; return false; }
+  _poeSyncing = true;
+  try {
+    player._socketSig = sig;
+    const oldSlots = (player.slots || []).map(x => x ? { skill: x.skill, sup: (x.sup || []).slice(), on: !!x.on } : { skill: null, sup: [null, null], on: false });
+    const newSlots = [];
+    const usedOld = [];
+    for (const g of groups) {
+      let oi = -1;
+      for (let i = 0; i < oldSlots.length; i++) {
+        if (usedOld.indexOf(i) >= 0) continue;
+        if (oldSlots[i].skill === g.skill) { oi = i; break; }
+      }
+      let sl;
+      if (oi >= 0) {
+        usedOld.push(oi);
+        sl = { skill: g.skill, sup: [g.sup[0] || null, g.sup[1] || null], on: oldSlots[oi].on };
+      } else {
+        sl = { skill: g.skill, sup: [g.sup[0] || null, g.sup[1] || null], on: false };
+      }
+      const sk = SKILL_MAP[g.skill];
+      if (!sk || !sk.tags.includes("aura")) sl.on = false;
+      newSlots.push(sl);
+      if (newSlots.length >= 8) break;
+    }
+    const gearDrivenNow = groups.length > 0;
+    while (newSlots.length < 8) newSlots.push({ skill: null, sup: [null, null], on: false });
+    const changed = JSON.stringify(oldSlots) !== JSON.stringify(newSlots);
+    player.slots = newSlots;
+    player._gearDriven = gearDrivenNow;
+    if (changed) {
+      remapSlotBinds(oldSlots, newSlots);
+      const bound = [];
+      for (let i = 0; i < 8; i++) {
+        const sl = player.slots[i];
+        if (sl && sl.skill && !inputsForAction(i, player).length) {
+          const k = poeAutoBindSlot(i);
+          if (k) bound.push(SKILL_MAP[sl.skill].name + " → " + inputLabel(k));
+        }
+      }
+      player._poeBoundNow = bound;
+      // 自动清理指向空槽的键位
+      for (const k of Object.keys(player.binds || {})) {
+        const v = player.binds[k];
+        if (typeof v === "number" && (!player.slots[v] || !player.slots[v].skill)) delete player.binds[k];
+      }
+      buildSkillBar();
+    } else {
+      player._poeBoundNow = [];
+    }
+    return changed;
+  } finally {
+    _poeSyncing = false;
+  }
+}
+
+// 装备/镶嵌任何变动后统一走这里（重算属性 → 重新从装备孔同步技能 → 刷新 UI）
+function poeAfterGearChange() {
+  if (!player) return;
+  player._socketSig = "";
+  if (!player._gearDriven && POE_DATA.hasSocketedGemsOnEquipped(player, poeDeps())) player._gearDriven = true;
+  recalc(false);
+  player._socketSig = POE_DATA.computeSocketGemSig(player, poeDeps());
+  buildSkillBar();
+  if ($("invPanel") && $("invPanel").style.display === "block") renderInv();
+  if ($("buildPanel") && $("buildPanel").style.display === "block") { try { renderBuildPanel(); } catch (e) {} }
+}
+
+/* ---------------- 新开局：0 技能纯普攻 + 初始带孔旧剑 + 背包几颗技能石 ---------------- */
+function applyFreshStartBuildState() {
+  const p = player;
+  if (!p) return;
+  p.slots = [];
+  for (let i = 0; i < 8; i++) p.slots.push({ skill: null, sup: [null, null], on: false });
+  p.binds = { MouseLeft: "move", KeyQ: "potion" };
+  p.cds = [0, 0, 0, 0, 0, 0, 0, 0];
+  p.talents = [];
+  p.talentPoints = 6;
+  p._gearDriven = false;
+  p._poeSandboxGems = true;
+  p._socketSig = "";
+  p._poeBoundNow = [];
+  const sw = {
+    uid: 0, slot: "weapon", rar: 0, ilvl: 1, name: "旅人的旧剑", base: "旅人的旧剑", dmg: 8, aff: [], gold: 5,
+    wtype: "sword", maxSockets: 3, socketCount: 2, sockets: [null, null], req: {}
+  };
+  p.equip = { weapon: sw };
+  p.inv = [];
+  const starter = [["skill", "whirlwind"], ["skill", "fireball"], ["skill", "icespear"], ["sup", "gmp"]];
+  for (const [kind, id] of starter) {
+    if (kind === "skill" && SKILL_MAP[id]) p.inv.push(POE_DATA.makeSkillGemItem(id, itemUid++, 1, SKILL_MAP));
+    else if (kind === "sup" && SUPPORT_MAP[id]) p.inv.push(POE_DATA.makeSupportGemItem(id, itemUid++, 1, SUPPORT_MAP));
+  }
+  p.gold = 100;
+}
+
+/* ---------------- 预设流派：确保手持武器能释放主力技能 ---------------- */
+function poeEnsurePresetWeaponMatch(p) {
+  let need = null, firstNeed = null;
+  for (const sl of (p.slots || [])) {
+    if (!sl || !sl.skill) continue;
+    const sk = SKILL_MAP[sl.skill];
+    if (!sk) continue;
+    const wt = POE_DATA.skillWtypesOf(sk);
+    if (wt.indexOf("any") >= 0) continue;
+    if (!firstNeed) firstNeed = wt.slice();
+    need = need === null ? wt.slice() : need.filter(x => wt.indexOf(x) >= 0);
+  }
+  if (need === null) return false;
+  if (!need.length) need = firstNeed.slice();
+  const wOk = it => !!(it && it.slot === "weapon" && need.indexOf(it.wtype || POE_DATA.inferWeaponType(it)) >= 0);
+  let w = p.equip.weapon;
+  if (wOk(w)) { if (!w.wtype) w.wtype = POE_DATA.inferWeaponType(w); return false; }
+  let nw = null;
+  const bi = (p.inv || []).findIndex(wOk);
+  if (bi >= 0) { nw = p.inv.splice(bi, 1)[0]; }
+  else {
+    const b = POE_DATA.POE_WEAPON_BASES.find(x => need.indexOf(x.wtype) >= 0) || POE_DATA.POE_WEAPON_BASES[0];
+    const ilvl = Math.max(1, p.level || 1);
+    nw = {
+      uid: itemUid++, slot: "weapon", rar: 1, ilvl, name: b.name, base: b.name, wtype: b.wtype,
+      dmg: Math.round((8 + ilvl * 2.6) * 1.05), aff: [], gold: 40, req: {}
+    };
+    POE_DATA.finalizeGeneratedItem(nw, poeDeps());
+    nw.req = {};
+  }
+  if (!nw.wtype) nw.wtype = POE_DATA.inferWeaponType(nw);
+  POE_DATA.normalizeItemSockets(nw, poeDeps());
+  if (w) { if (p.inv.length < POE_INV_MAX) p.inv.push(w); else spawnDrop({ kind: "item", item: w, x: p.x + 0.4, y: p.y }); }
+  p.equip.weapon = nw;
+  return true;
+}
+
+/* ---------------- 基础攻击（近战 / 弓·魔杖·法杖远程普攻） ---------------- */
+function poePlayerBasicAttack(m, pt) {
+  if (gameState !== "play" || player.dead || player.atkT > 0) return false;
+  const wt = activeWeaponType();
+  if (wt === "bow" || wt === "wand" || wt === "staff") {
+    const s = stats();
+    player.atkT = 1 / Math.max(0.35, s.atkSpd);
+    player.atkAnim = 1;
+    let ang = player.face || 0;
+    if (m && !m.dead) ang = Math.atan2(m.y - player.y, m.x - player.x);
+    else if (pt && typeof pt.x === "number") ang = Math.atan2(pt.y - player.y, pt.x - player.x);
+    else if (player.target && !player.target.dead) ang = Math.atan2(player.target.y - player.y, player.target.x - player.x);
+    player.face = ang;
+    const isBow = wt === "bow";
+    const hex = isBow ? 0xa8e8b8 : (wt === "wand" ? 0xffd86a : 0x8ae8ff);
+    const tags = isBow ? ["attack", "proj", "phys"] : ["spell", "lightning"];
+    const dmg = s.dmg * conditionalDamageMul(tags, s, false);
+    const p = {
+      x: player.x + Math.cos(ang) * 0.55, y: player.y + Math.sin(ang) * 0.55,
+      dx: Math.cos(ang), dy: Math.sin(ang),
+      spd: isBow ? 22 : 18, dmg, friendly: true, basicAtk: true,
+      color: isBow ? "#d8ffd0" : "#ffe8b0", hex, life: isBow ? 0.95 : 0.78, r: isBow ? 0.18 : 0.22,
+      aoe: 0, pierce: 0, chains: 0, hits: [], spec: null
+    };
+    p.mesh = makeProjectileMesh(hex);
+    p.mesh.position.set(wx(p.x), 0.85, wz(p.y));
+    scene.add(p.mesh);
+    projectiles.push(p);
+    sfx(isBow ? "swing" : "fire", 0.55);
+    return true;
+  }
+  let tgt = m;
+  if (!tgt || tgt.dead) {
+    tgt = nearestMonsterInRange(poeBasicRangeForWeapon(wt));
+  }
+  if (!tgt) return false;
+  playerAttackBuildImpl(tgt);
+  return true;
+}
+
+/* ---------------- 几何小工具（技能用） ---------------- */
+function poeAngleNorm(a) { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; }
+
+/* ---------------- 背包与装备操作 ---------------- */
+function poeHubItem(where, key) {
+  if (where === "equip") {
+    if (player.equip[key]) return player.equip[key];
+    const k = Object.keys(player.equip).find(x => String(player.equip[x].uid) === String(key));
+    return k ? player.equip[k] : null;
+  }
+  return player.inv.find(x => x && String(x.uid) === String(key)) || null;
+}
+function poeFindBagGem(kind, id) {
+  return player.inv.find(x => x && x.isGem && x.gemKind === kind && (kind === "skill" ? x.skillId === id : x.supId === id));
+}
+function poeFindFreeSocketItem(preferredEq) {
+  const order = (preferredEq && preferredEq !== "auto") ? [preferredEq] : ["weapon", "chest", "helm", "gloves", "boots", "ring", "amulet"];
+  for (const k of order) {
+    const it = player.equip[k];
+    if (!it || it.isGem) continue;
+    POE_DATA.normalizeItemSockets(it, poeDeps());
+    if (it.sockets.some(g => !g)) return k;
+  }
+  return null;
+}
+function poeAcquireGem(gemKind, id) {
+  const bag = poeFindBagGem(gemKind, id);
+  if (bag) return { ok: true, gem: bag, fromBag: true };
+  const sandboxOn = player._poeSandboxGems !== false;
+  if (sandboxOn) {
+    const g = gemKind === "skill" ? POE_DATA.makeSkillGemItem(id, itemUid++, 1, SKILL_MAP) : POE_DATA.makeSupportGemItem(id, itemUid++, 1, SUPPORT_MAP);
+    return { ok: true, gem: g, fromBag: false };
+  }
+  if ((player.gold || 0) >= 50) {
+    player.gold -= 50;
+    const g = gemKind === "skill" ? POE_DATA.makeSkillGemItem(id, itemUid++, 1, SKILL_MAP) : POE_DATA.makeSupportGemItem(id, itemUid++, 1, SUPPORT_MAP);
+    return { ok: true, gem: g, fromBag: false };
+  }
+  return { ok: false, msg: "金币不足（需 50 金），背包里也没有这颗宝石" };
+}
+function poeEmbedGem(gemItem, where, key, tIdx) {
+  const deps = poeDeps();
+  let it = null;
+  if (where === "equip") it = player.equip[key] || poeHubItem("equip", key);
+  else it = player.inv.find(x => x && !x.isGem && String(x.uid) === String(key));
+  if (!it || it.isGem) return { ok: false, msg: "目标装备不存在" };
+  POE_DATA.normalizeItemSockets(it, deps);
+  if (!it.sockets.length) return { ok: false, msg: "这件装备没有孔位，先用 🔨 开孔" };
+  const ti = (typeof tIdx === "number" && tIdx >= 0) ? tIdx : -1;
+  let idx = (ti >= 0 && ti < it.sockets.length && it.sockets[ti] === null) ? ti : it.sockets.findIndex(g => !g);
+  if (idx < 0) return { ok: false, msg: "这件装备没有空孔了" };
+  const entry = POE_DATA.gemItemToSocketEntry(gemItem);
+  if (!entry) return { ok: false, msg: "无效的宝石" };
+  it.sockets[idx] = entry;
+  if (entry.gemKind === "sup") {
+    const groups = POE_DATA.collectItemSocketGroups(it, deps);
+    const connected = groups.some(g => g.sup[0] === entry.supId || g.sup[1] === entry.supId);
+    if (!connected) {
+      it.sockets[idx] = null;
+      return { ok: false, msg: "该辅助石与这件装备上的主动技能不兼容（需先镶入可连携的主动技能石）" };
+    }
+  }
+  // 消耗宝石（若它在背包里）
+  const bi = player.inv.indexOf(gemItem);
+  if (bi >= 0) player.inv.splice(bi, 1);
+  const name = (entry.gemKind === "skill" ? (SKILL_MAP[entry.skillId].name + " 技能石") : (SUPPORT_MAP[entry.supId].name + " 辅助石"));
+  player._gearDriven = true;
+  poeAfterGearChange();
+  const bound = player._poeBoundNow || [];
+  return {
+    ok: true,
+    msg: `已把【${name}】镶入「${it.name}」第 ${idx + 1} 孔` + (entry.gemKind === "skill" ? (bound.length ? `，学会技能并自动绑定 ${bound.join("、")}` : "，技能已就位") : "，已连给该装备上的主动技能"),
+    item: it
+  };
+}
+function poeUnsockItem(where, key, tIdx) {
+  const it = poeHubItem(where, key);
+  if (!it || it.isGem) return;
+  POE_DATA.normalizeItemSockets(it, poeDeps());
+  const g = it.sockets[tIdx];
+  if (!g) { POE_HUB.msg = "这个孔本来就是空的"; POE_HUB.msgErr = true; return; }
+  if (player.inv.length >= POE_INV_MAX) { POE_HUB.msg = "背包已满，无法取下宝石"; POE_HUB.msgErr = true; return; }
+  const gemItem = POE_DATA.socketEntryToGemItem(g, itemUid++, 1, SKILL_MAP, SUPPORT_MAP);
+  player.inv.push(gemItem);
+  it.sockets[tIdx] = null;
+  poeAfterGearChange();
+  POE_HUB.msg = `已从「${it.name}」取下【${gemItem.name}】，放回背包`;
+  POE_HUB.msgErr = false;
+  sfx("pickup", 0.5);
+}
+function poeDrill(where, key) {
+  const it = poeHubItem(where, key);
+  if (!it || it.isGem) return;
+  POE_DATA.normalizeItemSockets(it, poeDeps());
+  const maxS = it.maxSockets || POE_DATA.defaultMaxSockets(it.slot);
+  if (it.sockets.length >= maxS) { POE_HUB.msg = `「${it.name}」已达到孔数上限（${maxS} 孔）`; POE_HUB.msgErr = true; return; }
+  if ((player.gold || 0) < 50) { POE_HUB.msg = "金币不足（开孔需 50 金）"; POE_HUB.msgErr = true; return; }
+  player.gold -= 50;
+  it.sockets.push(null);
+  it.socketCount = it.sockets.length;
+  POE_HUB.msg = `🔨 开孔成功！「${it.name}」现在有 ${it.sockets.length} 个孔`;
+  POE_HUB.msgErr = false;
+  sfx("buff", 0.5);
+}
+function poeEquipFromBag(uid) {
+  if (player.inv.length >= POE_INV_MAX) { POE_HUB.msg = "背包已满"; POE_HUB.msgErr = true; return; }
+  const idx = player.inv.findIndex(x => x && String(x.uid) === String(uid));
+  if (idx < 0) return;
+  const it = player.inv[idx];
+  if (it.isGem) { POE_HUB.msg = "宝石不能直接穿戴：请镶进装备孔（或到技能页研习）"; POE_HUB.msgErr = true; return; }
+  poeFinalizeItem(it);
+  const slot = it.slot;
+  const old = player.equip[slot];
+  player.inv.splice(idx, 1);
+  if (old) {
+    if (player.inv.length < POE_INV_MAX) player.inv.push(old);
+    else spawnDrop({ kind: "item", item: old, x: player.x + 0.4, y: player.y });
+  }
+  player.equip[slot] = it;
+  poeAfterGearChange();
+  const s = stats();
+  const attrs = { str: s.str, dex: s.dex, int: s.int };
+  const fail = !POE_DATA.isItemReqMet(it, attrs);
+  POE_HUB.msg = fail
+    ? `已穿上「${it.name}」，但属性需求未达标（${POE_DATA.itemReqMissingText(it, attrs)}），装备暂未生效`
+    : `已穿上「${it.name}」`;
+  POE_HUB.msgErr = fail;
+  POE_HUB.selWhere = "equip"; POE_HUB.selKey = slot; POE_HUB.sockIdxIdx = 0;
+  sfx("pickup", 0.6);
+}
+function poeUnequip(key) {
+  const it = player.equip[key];
+  if (!it) return;
+  if (player.inv.length >= POE_INV_MAX) { POE_HUB.msg = "背包已满，无法卸下"; POE_HUB.msgErr = true; return; }
+  delete player.equip[key];
+  player.inv.push(it);
+  poeAfterGearChange();
+  POE_HUB.msg = `已卸下「${it.name}」到背包`;
+  POE_HUB.msgErr = false;
+  POE_HUB.selWhere = "bag"; POE_HUB.selKey = it.uid; POE_HUB.sockIdxIdx = 0;
+  sfx("pickup", 0.5);
+}
+function poeSellBagItem(uid) {
+  const idx = player.inv.findIndex(x => x && String(x.uid) === String(uid));
+  if (idx < 0) return;
+  const it = player.inv[idx];
+  player.inv.splice(idx, 1);
+  const g = it.gold || 10;
+  player.gold = (player.gold || 0) + g;
+  if (POE_HUB.selWhere === "bag" && String(POE_HUB.selKey) === String(uid)) { POE_HUB.selWhere = "equip"; POE_HUB.selKey = "weapon"; }
+  POE_HUB.msg = `出售「${it.name}」获得 ${g} 金币`;
+  POE_HUB.msgErr = false;
+  sfx("gold");
+  poeAfterGearChange();
+}
+function poeSellRarity(r) {
+  const its = player.inv.filter(i => i && !i.isGem && i.rar === r);
+  if (!its.length) { POE_HUB.msg = "没有可出售的" + RARITY[r].name + "装备"; POE_HUB.msgErr = true; return; }
+  const g = its.reduce((a, i) => a + (i.gold || 8), 0);
+  player.inv = player.inv.filter(i => !(i && !i.isGem && i.rar === r));
+  player.gold = (player.gold || 0) + g;
+  POE_HUB.msg = `出售 ${its.length} 件${RARITY[r].name}装备，获得 ${g} 金币`;
+  POE_HUB.msgErr = false;
+  sfx("gold");
+  poeAfterGearChange();
+}
+
+/* ---------------- 装备台点击处理（#invPanel 事件委派） ---------------- */
+function poeHubClick(e) {
+  const t = e.target;
+  if (!t || !t.closest) return;
+  const closeEl = t.closest("[data-close]");
+  if (closeEl) {
+    const el = document.getElementById(closeEl.dataset.close);
+    if (el) el.style.display = "none";
+    hideBuildTip();
+    e.preventDefault();
+    return;
+  }
+  const btn = t.closest("[data-poe-hub]");
+  if (!btn) return;
+  e.preventDefault();
+  const parts = String(btn.dataset.poeHub).split(":");
+  const act = parts[0];
+  POE_HUB.msg = ""; POE_HUB.msgErr = false;
+  if (act === "selEquip") { POE_HUB.selWhere = "equip"; POE_HUB.selKey = parts[1]; POE_HUB.sockIdxIdx = 0; }
+  else if (act === "selBag") { POE_HUB.selWhere = "bag"; POE_HUB.selKey = +parts[1]; POE_HUB.sockIdxIdx = 0; }
+  else if (act === "filter") { POE_HUB.filter = parts[1] || "all"; }
+  else if (act === "sortbag") {
+    player.inv.sort((a, b) => {
+      if (a.isGem !== b.isGem) return a.isGem ? 1 : -1;
+      if (a.rar !== b.rar) return b.rar - a.rar;
+      return (b.gold || 0) - (a.gold || 0);
+    });
+    POE_HUB.msg = "背包已整理（按品质与价值排序，宝石在后）";
+  }
+  else if (act === "sockpick") { POE_HUB.sockIdxIdx = Math.max(0, +parts[1] || 0); }
+  else if (act === "addstat") {
+    if (player.points <= 0) { POE_HUB.msg = "没有剩余属性点"; POE_HUB.msgErr = true; }
+    else { autoAllocStatsBuild(parts[1]); POE_HUB.msg = "已分配 1 点属性点（剩余 " + player.points + "）"; sfx("buff", 0.4); poeAfterGearChange(); }
+  }
+  else if (act === "sellrar") { poeSellRarity(+parts[1]); }
+  else if (act === "unequip") { poeUnequip(parts[1]); }
+  else if (act === "equipbag") { poeEquipFromBag(+parts[1]); }
+  else if (act === "sellbaguid") { poeSellBagItem(+parts[1]); }
+  else if (act === "drill") { poeDrill(parts[1], parts[2]); }
+  else if (act === "unsock") { poeUnsockItem(parts[1], parts[2], +parts[3] || 0); }
+  else if (act === "embedbag") {
+    const gemUid = +parts[1];
+    const dest = parts[2];
+    const destKey = parts[3];
+    const tIdx = +parts[4];
+    const gem = player.inv.find(x => x && x.isGem && x.uid === gemUid);
+    if (!gem) { POE_HUB.msg = "背包里找不到这颗宝石"; POE_HUB.msgErr = true; }
+    else {
+      const r = poeEmbedGem(gem, dest, destKey, tIdx);
+      POE_HUB.msg = r.msg; POE_HUB.msgErr = !r.ok;
+      if (r.ok) { sfx("pickup", 0.6); POE_HUB.selWhere = dest; POE_HUB.selKey = dest === "equip" ? destKey : +destKey; }
+    }
+  }
+  if ($("invPanel") && $("invPanel").style.display === "block") renderInv();
+}
+
+/* ---------------- 技能页（buildPanel）里的宝石操作 ---------------- */
+function poeFindHostItemForSkill(skillId) {
+  const deps = poeDeps();
+  const order = ["weapon", "chest", "helm", "gloves", "boots", "ring", "amulet"];
+  for (const k of order) {
+    const it = player.equip[k];
+    if (!it || it.isGem) continue;
+    POE_DATA.normalizeItemSockets(it, deps);
+    const groups = POE_DATA.collectItemSocketGroups(it, deps);
+    if (groups.some(g => g.skill === skillId)) return k;
+  }
+  return null;
+}
+function poeUiPickSkillGem(skillId) {
+  const sk = SKILL_MAP[skillId];
+  if (!sk) return;
+  const acq = poeAcquireGem("skill", skillId);
+  if (!acq.ok) { setBuildToast("✕ " + acq.msg, true); renderBuildPanel(); return; }
+  const slotKey = poeFindFreeSocketItem(POE_HUB.targetEq || "auto");
+  if (slotKey) {
+    const r = poeEmbedGem(acq.gem, "equip", slotKey, -1);
+    if (r.ok) { setBuildToast(r.msg, false); sfx("pickup", 0.6); renderBuildPanel(); return; }
+    setBuildToast("✕ " + r.msg, true); renderBuildPanel(); return;
+  }
+  // 身上装备没有空孔 → 回退到手动直配当前选中槽位
+  const ok = grantSkillToSlotBuild(buildSelectedSlot, skillId);
+  if (ok) {
+    player._gearDriven = false;
+    player._socketSig = POE_DATA.computeSocketGemSig(player, poeDeps());
+    const kb = poeAutoBindSlot(buildSelectedSlot);
+    setBuildToast(`槽位 ${buildSelectedSlot + 1} 已装备【${sk.name}】` + (kb ? `，自动绑定快捷键 ${inputLabel(kb)}` : "") + "（装备暂无空孔，当前为手动搭配模式）", false);
+    sfx("pickup", 0.5);
+  }
+  buildSkillBar();
+  renderBuildPanel();
+}
+function poeUiPickSupport(supId) {
+  const sp = SUPPORT_MAP[supId];
+  if (!sp) return;
+  const selSl = player.slots[buildSelectedSlot];
+  const selSk = selSl && selSl.skill ? SKILL_MAP[selSl.skill] : null;
+  if (!selSk) { setBuildToast("✕ 请先为槽位 " + (buildSelectedSlot + 1) + " 选择主动技能", true); renderBuildPanel(); return; }
+  const otherSocketSup = selSl.sup[buildSupportSocket === 0 ? 1 : 0];
+  const chk = supDefAllowCheck(sp, selSk, otherSocketSup);
+  if (chk !== true) { setBuildToast("✕ 无法镶嵌：" + chk, true); renderBuildPanel(); return; }
+  if (player._gearDriven) {
+    const hostKey = poeFindHostItemForSkill(selSk.id);
+    if (hostKey) {
+      const acq = poeAcquireGem("sup", supId);
+      if (!acq.ok) { setBuildToast("✕ " + acq.msg, true); renderBuildPanel(); return; }
+      const r = poeEmbedGem(acq.gem, "equip", hostKey, -1);
+      if (r.ok) { setBuildToast(r.msg, false); sfx("pickup", 0.6); renderBuildPanel(); return; }
+      setBuildToast("✕ " + r.msg, true); renderBuildPanel(); return;
+    }
+  }
+  const acq2 = poeAcquireGem("sup", supId);
+  if (!acq2.ok) { setBuildToast("✕ " + acq2.msg, true); renderBuildPanel(); return; }
+  const r = equipSupportToSlotBuild(buildSelectedSlot, buildSupportSocket, supId);
+  if (!r.ok) { setBuildToast("✕ 无法镶嵌：" + r.why, true); renderBuildPanel(); return; }
+  player._gearDriven = false;
+  player._socketSig = POE_DATA.computeSocketGemSig(player, poeDeps());
+  setBuildToast(`槽位 ${buildSelectedSlot + 1} 辅助孔 ${buildSupportSocket + 1} 已镶嵌【${sp.name}】`);
+  sfx("pickup", 0.6);
+  buildSkillBar();
+  renderBuildPanel();
+}
+function poeUiClearSupport() {
+  const selSl = player.slots[buildSelectedSlot];
+  const selSk = selSl && selSl.skill ? SKILL_MAP[selSl.skill] : null;
+  const curSup = selSl ? selSl.sup[buildSupportSocket] : null;
+  if (!curSup) { equipSupportToSlotBuild(buildSelectedSlot, buildSupportSocket, null); renderBuildPanel(); return; }
+  if (player._gearDriven && selSk) {
+    const hostKey = poeFindHostItemForSkill(selSk.id);
+    const host = hostKey ? player.equip[hostKey] : null;
+    if (host) {
+      POE_DATA.normalizeItemSockets(host, poeDeps());
+      const si = host.sockets.findIndex(g => g && g.gemKind === "sup" && g.supId === curSup);
+      if (si >= 0 && player.inv.length < POE_INV_MAX) {
+        player.inv.push(POE_DATA.socketEntryToGemItem(host.sockets[si], itemUid++, 1, SKILL_MAP, SUPPORT_MAP));
+        host.sockets[si] = null;
+        poeAfterGearChange();
+        setBuildToast(`已从「${host.name}」取下【${SUPPORT_MAP[curSup].name}】辅助石，放回背包`, false);
+        renderBuildPanel();
+        return;
+      }
+    }
+  }
+  equipSupportToSlotBuild(buildSelectedSlot, buildSupportSocket, null);
+  player._socketSig = POE_DATA.computeSocketGemSig(player, poeDeps());
+  setBuildToast("已卸下辅助石", false);
+  renderBuildPanel();
+}
+function poeUiPoeXAction(actionEl) {
+  const act = actionEl.dataset.poeX;
+  if (act === "togglesandbox") {
+    player._poeSandboxGems = (player._poeSandboxGems === false);
+    setBuildToast("研习模式：" + (player._poeSandboxGems ? "开（点击未拥有的技能石可免费研习并直接镶嵌）" : "关（未拥有的技能石需 50 金购买或打怪掉落）"), false);
+    renderBuildPanel();
+    return true;
+  }
+  if (act === "openhub") {
+    $("buildPanel").style.display = "none";
+    $("invPanel").style.display = "block";
+    renderInv();
+    return true;
+  }
+  if (act === "picktarget") {
+    POE_HUB.targetEq = actionEl.dataset.tgt || "auto";
+    POE_HUB.uiState.targetEq = POE_HUB.targetEq;
+    renderBuildPanel();
+    return true;
+  }
+  return false;
+}
+
+/* ---------------- 装备台渲染入口 ctx ---------------- */
+function poeHubCtx(s) {
+  const deps = poeDeps();
+  const st = s || stats();
+  const cls = CLASSES[player.cls] || CLASSES.slayer;
+  poeMarkReqFailsImpl(cls, st.T);
+  const attrs = { str: st.str, dex: st.dex, int: st.int };
+  const groups = POE_DATA.collectEquippedSocketGroups(player, attrs, deps);
+  _poeGearGroupsCache = groups;
+  return {
+    player, s: st, SLOTS, RARITY, SKILL_MAP, SUPPORT_MAP, deps, hub: POE_HUB,
+    rarityColor: it => (RARITY[it && it.rar] || RARITY[0]).color,
+    affName: k => (AFFIXES[k] ? AFFIXES[k].name : k),
+    clsIco: cls.ico || "⚔️"
+  };
+}
+function poeSkillsPageCtx() {
+  const s = stats();
+  const deps = poeDeps();
+  const cls = CLASSES[player.cls] || CLASSES.slayer;
+  poeMarkReqFailsImpl(cls, s.T);
+  const attrs = { str: s.str, dex: s.dex, int: s.int };
+  const gearGroups = POE_DATA.collectEquippedSocketGroups(player, attrs, deps);
+  _poeGearGroupsCache = gearGroups;
+  return {
+    player, s, SKILL_DEFS, SUPPORT_DEFS, SKILL_MAP, SUPPORT_MAP, SKILL_ICO_TAG,
+    buildSelectedSlot, buildSupportSocket, inputsForAction, inputLabel, actionDisplayName,
+    supDefAllowCheck, calcSkillSpec, stats, skillGemHtml, tagLabel: SKILL_ICO_TAG,
+    currentWeaponType: activeWeaponType(),
+    uiState: { targetEq: POE_HUB.targetEq || "auto" },
+    gearGroups: gearGroups.map(g => ({ skill: g.skill, itemName: g.itemName, equipKey: g.equipKey })),
+    toastHtml: () => poeToastHtml()
+  };
+}
+
+/* ---------------- 初始化（在 window.D 建立后由主 IIFE 调用） ---------------- */
+function initPoeSystems() {
+  if (_poeInited) return;
+  _poeInited = true;
+  const ip = $("invPanel");
+  if (ip) ip.addEventListener("click", poeHubClick);
+  // 旧入口按钮文案对齐新界面
+  try {
+    const _mob = (typeof LP_MOBILE !== "undefined" && LP_MOBILE && LP_MOBILE.isMobile);
+    const bc = $("btnChar"), bi = $("btnInv"), bb = $("btnBuild");
+    if (bc) bc.textContent = _mob ? "装备" : "装备 C";
+    if (bi) bi.textContent = _mob ? "背包" : "背包 I";
+    if (bb) bb.textContent = _mob ? "技能" : "技能 K";
+  } catch (e) {}
+  // 修复移动端技能图标字段（原先误用 .icon 导致永远是「技能」）
+  try {
+    if (typeof LP_MOBILE !== "undefined" && LP_MOBILE.api) {
+      LP_MOBILE.api.skillIcon = (id) => (SKILL_MAP[id] && SKILL_MAP[id].ico) || "⚔️";
+      LP_MOBILE.api.basicAttack = (pt) => poePlayerBasicAttack(null, pt);
+    }
+  } catch (e) {}
+}
+/* ---------------- 星盘 Tooltip / SVG 渲染 ctx ---------------- */
+function poeTalentCtx() {
+  return {
+    player, TALENT_NODES, TALENT_MAP, TALENT_GROUP_COLOR, canAllocTalent,
+    isTalentLit: (id, p) => POE_DATA.isTalentLit(id, p || player),
+    esc: POE_UI.esc
+  };
+}
+function poeRenderTalentTooltip(id) { return POE_UI.renderPoeTalentTooltip(poeTalentCtx(), id); }
+function poeRenderTalentSvg() { return POE_UI.renderPoeTalentSvgHtml(poeTalentCtx()); }
+
+/* ---------------- 测试/调试辅助：直接发宝石·给装备 ---------------- */
+function poeGiveGem(kind, id) {
+  const g = kind === "skill" ? POE_DATA.makeSkillGemItem(id, itemUid++, 1, SKILL_MAP) : POE_DATA.makeSupportGemItem(id, itemUid++, 1, SUPPORT_MAP);
+  player.inv.push(g);
+  return g;
+}
+function poeGiveTestItem(slot, rar, wtype, socketCount) {
+  const it = { uid: itemUid++, slot, rar: rar || 0, ilvl: Math.max(1, player.level || 1), aff: [], base: "" };
+  if (slot === "weapon") {
+    const b = (POE_DATA.POE_WEAPON_BASES.find(x => x.wtype === (wtype || "bow")) || POE_DATA.POE_WEAPON_BASES[0]);
+    it.base = b.name; it.name = b.name; it.wtype = b.wtype; it.dmg = 12;
+  } else {
+    const b = BASES[slot] || ["测试装备"];
+    it.base = b[0]; it.name = b[0];
+    if (slot !== "ring" && slot !== "amulet") it.armor = 6;
+  }
+  if (typeof socketCount === "number") {
+    it.maxSockets = POE_DATA.defaultMaxSockets(slot);
+    it.socketCount = Math.min(it.maxSockets, socketCount);
+    it.sockets = new Array(it.socketCount).fill(null);
+  }
+  POE_DATA.finalizeGeneratedItem(it, poeDeps());
+  it.req = {};
+  player.inv.push(it);
+  return it;
+}
+function poeEquipItemDirect(uid) {
+  const idx = player.inv.findIndex(x => x && String(x.uid) === String(uid));
+  if (idx < 0) return false;
+  const it = player.inv[idx];
+  if (it.isGem) return false;
+  player.inv.splice(idx, 1);
+  const old = player.equip[it.slot];
+  if (old) player.inv.push(old);
+  player.equip[it.slot] = it;
+  poeAfterGearChange();
+  return true;
+}
+
+function poeTalentLitCount(p) {
+  let n = 0;
+  const list = (p && p.talents) || [];
+  for (const id of list) { const t = TALENT_MAP[id]; if (t && !t.isStart) n++; }
+  return n;
+}
+
 /* ---------------- 标题页职业选择卡 ---------------- */
 function renderStartClassPicker() {
   const box = $("startClassPicker");
@@ -5225,8 +6008,7 @@ function initBuildSystem() {
       // 立即作用到开局角色对象：标题页未开局时直接切换角色基底与初始连携/键位
       if (player && gameState !== "play") {
         player.cls = selectedStartClass;
-        player.slots = defaultLoadoutForClass(selectedStartClass);
-        player.binds = defaultBindsForClass(selectedStartClass);
+        applyFreshStartBuildState();
         recalc(true);
       }
       renderStartClassPicker();
@@ -5294,6 +6076,8 @@ function loadGame(){
     const d=JSON.parse(localStorage.getItem(SAVE_KEY));
     if(!d||!d.p)return false;
     player=Object.assign(newPlayer(),d.p);player.path=[];player.target=null;player.dead=false;normalizeBuildState(player);
+    player._gearDriven=false; player._socketSig=POE_DATA.computeSocketGemSig(player, poeDeps());
+    if (POE_DATA.hasSocketedGemsOnEquipped(player, poeDeps())) player._gearDriven=true;
     depth=d.depth;itemUid=d.itemUid||1;
     recalc(true);genLevel(depth);onStartGameBuild(false);
     log("欢迎回来，远征继续。");return true;
@@ -5302,7 +6086,7 @@ function loadGame(){
 /* ---------------- 流程与主循环 ---------------- */
 function startGame(fresh){
   if(fresh){player=newPlayer();depth=1;recalc(true);
-    player.equip.weapon={uid:0,slot:"weapon",rar:0,ilvl:1,name:"旅人的旧剑",base:"旅人的旧剑",dmg:8,aff:[],gold:5};
+    player.equip.weapon={uid:0,slot:"weapon",rar:0,ilvl:1,name:"旅人的旧剑",base:"旅人的旧剑",dmg:8,aff:[],gold:5,wtype:"sword",req:{}};
     recalc(true);genLevel(1);
     log("WASD/方向键或点击地面移动，点击怪物攻击。愿星辉指引你的道路。",true);
   }
@@ -5417,7 +6201,8 @@ try{
     getMonsters:()=>monsters,
     getStats:()=>recalc(),
     getJoy:()=>joy,
-    skillIcon:(id)=>(SKILL_MAP[id]&&SKILL_MAP[id].icon)||"⚔️",
+    skillIcon:(id)=>(SKILL_MAP[id]&&SKILL_MAP[id].ico)||"⚔️",
+    basicAttack:(pt)=>poePlayerBasicAttack(null,pt),
     ensureAudio:()=>audio(),
     applyQuality:(m)=>applyLPQuality(m),
     cycleCamYaw:()=>{camYawTarget+=Math.PI/4;},
@@ -5452,8 +6237,25 @@ try{
     spawnMonster,spawnDrop,hurtPlayer,killMonster,damageMonster,recalc,walkable,saveGame,loadGame,
     resetArenaBuild:()=>{clearMinionsAndGrounds();heldInputs.clear();for(const k in cocIcd)delete cocIcd[k];for(const k in cwdtIcd)delete cwdtIcd[k];Object.keys(buildHitStats).forEach(k=>buildHitStats[k]=0);},
     gameTick:(dt)=>{updateBuildCombat(dt);updateMonsters(dt);updateProjectiles(dt);}};
+  initPoeSystems();
   const __dExtra={
     LP_VFX,LP_AUDIO,LP_MOBILE,
+    poe: {
+      DATA: POE_DATA, UI: POE_UI, hub: POE_HUB,
+      activeWeaponType, poeEmbedGem, poeAcquireGem, poeFindFreeSocketItem, syncSkillSlotsFromGear,
+      applyFreshStartBuildState, poeAfterGearChange, renderInv, poeMarkReqFailsImpl,
+      learnSkill: poeUiPickSkillGem, pickSupport: poeUiPickSupport, clearSupport: poeUiClearSupport,
+      basicAttack: (pt) => poePlayerBasicAttack(null, pt),
+      giveGem: poeGiveGem, giveItem: poeGiveTestItem, equipItem: poeEquipItemDirect,
+      socketGemIntoEquip: (gemKind, id, eqKey, tIdx) => {
+        const a = poeAcquireGem(gemKind, id);
+        if (!a.ok) return a;
+        const key = eqKey || poeFindFreeSocketItem("auto");
+        if (!key) return { ok: false, msg: "没有带空孔的装备" };
+        return poeEmbedGem(a.gem, "equip", key, tIdx);
+      },
+      talentLitCount: (p) => poeTalentLitCount(p || player)
+    },
     spawnTypedMob:(type,x,y,elite=false,boss=false)=>{
       const fx0=Math.floor(x),fy0=Math.floor(y);
       let sx=fx0,sy=fy0,found=false;

@@ -1,0 +1,170 @@
+/* ===== PoE 构筑系统：吃鸡式装备台 / 镶嵌孔位 / 技能页 / 共享星盘 ===== */
+#invPanel.panel{width:min(1220px,95vw) !important;max-width:1220px;max-height:90vh;padding:0 !important;background:linear-gradient(170deg,#0e1524f7,#080c16fb);border:1px solid #2f4668;border-radius:12px;box-shadow:0 0 0 1px #000,0 18px 60px rgba(0,0,0,.75),inset 0 0 60px rgba(30,60,110,.18);overflow:hidden}
+#invPanel .poeHubWrap{max-height:90vh;overflow:auto;padding:14px 16px 16px}
+.poeHubHead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:1px solid #22344e;padding-bottom:10px;margin-bottom:10px}
+.poeHubTitle{font-size:18px;font-weight:800;color:#ffd86a;letter-spacing:1px}
+.poeHubSub{font-size:12px;color:#8ea8c8;font-weight:400;margin-left:8px}
+.poeHubHintLine{font-size:11px;color:#7f93b4;margin-top:4px}
+.poeHubHeadR{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.poeGoldPill{background:#2a2412;border:1px solid #8a6f2a;color:#ffd86a;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;white-space:nowrap}
+.poePtPill{background:#12262a;border:1px solid #2a8a7a;color:#7af0d8;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;white-space:nowrap}
+#invPanel .poeCloseX{position:static;background:#3a1414;border:1px solid #a84a3a;color:#ffd8d0;width:34px;height:34px;border-radius:8px;font-size:18px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center}
+#invPanel .poeCloseX:hover{background:#5a1c1c;color:#fff}
+.poeHubMsg{margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#10241c;border:1px solid #2f7a54;color:#8ff0b8;font-size:12px}
+.poeHubMsg.err{background:#2a1414;border-color:#8a4034;color:#ffb0a0}
+.poeHubGrid{display:grid;grid-template-columns:minmax(300px,1.05fr) minmax(300px,1.15fr) minmax(280px,1.05fr);gap:12px;align-items:start}
+.poeCol{background:rgba(10,18,32,.72);border:1px solid #22344e;border-radius:10px;padding:10px}
+.poeColHead{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:800;color:#cfe0f8;margin-bottom:8px}
+.poeColHead small{font-size:11px;color:#7f93b4;font-weight:400}
+.poeDoll{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,minmax(76px,auto));gap:8px}
+.poeDollCell{position:relative;border:1px solid #33486a;border-radius:10px;background:linear-gradient(170deg,#101a2c,#0a1220);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:6px 4px;min-height:78px;transition:all .12s}
+.poeDollCell:hover{border-color:#ffd86a}
+.poeDollCell.sel{border-color:#ffd86a;box-shadow:0 0 0 2px rgba(255,216,106,.3),inset 0 0 16px rgba(255,216,106,.12)}
+.poeDollCell.reqFail{border-color:#a84034;opacity:.78}
+.poeDollCell .poeCellName{font-size:10px;color:#aebfe0;margin-top:2px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.poeDollCell .poeCellWT{font-size:10px;color:#7f93b4}
+.poeDollCell .poeFailBadge{position:absolute;top:3px;left:4px;font-size:9px;background:#5a1414;color:#ffb0a0;border-radius:4px;padding:0 3px}
+.poeSockDots{display:flex;gap:3px;margin-top:3px;justify-content:center}
+.poeSockDots i{width:8px;height:8px;border-radius:50%;border:1px solid #5a74a0;display:inline-block;background:#0a101c}
+.poeSockDots i.on{border-color:#ffd86a;background:#ffd86a}
+.poeSockDots i.skill{background:#6ad8ff;border-color:#6ad8ff}
+.poeSockDots i.sup{background:#5be38a;border-color:#5be38a}
+.poeDollCell svg{display:block;flex:0 0 auto}
+
+.poeAttrBox{margin-top:10px;border-top:1px dashed #22344e;padding-top:8px}
+.poeAttrRow{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:#b8cae8;padding:2px 0}
+.poeAttrRow b{color:#ffe08a;font-weight:700}
+.poePlusBtn{background:#123a2a;border:1px solid #2a8a5a;color:#8ff0b8;border-radius:6px;padding:1px 8px;cursor:pointer;font-size:12px;font-weight:700}
+.poePlusBtn:hover{background:#1a5a3e;color:#fff}
+.poePlusDis{color:#4a5a78;font-size:11px;border:1px solid #22344e;border-radius:6px;padding:1px 8px}
+.poeQuickStats{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin-top:8px;font-size:11.5px;color:#9fb4d8}
+.poeQuickStats b{color:#e8eefc;font-weight:600}
+.poeAvatarBox{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.poeAvatarBox .poeAvLv{font-size:12px;color:#cfe0f8;line-height:1.5}
+.poeLegendRow{font-size:11px;color:#ffb86a;line-height:1.5;margin-top:2px}
+
+.poeBagTools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px;align-items:center}
+.poeToolBtn{background:#16243a;border:1px solid #34507a;color:#b8cae8;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer}
+.poeToolBtn:hover{border-color:#ffd86a;color:#ffe08a}
+.poeToolBtn.on{background:#3a2e12;border-color:#ffd86a;color:#ffd86a;font-weight:700}
+.poeBagGrid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.poeBagGrid .poeSlot{width:auto;height:auto;aspect-ratio:1/1;min-height:56px;position:relative;background:linear-gradient(170deg,#101a2c,#0a1220);border:1px solid #2c4266;border-radius:8px;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:3px;overflow:hidden}
+.poeBagGrid .poeSlot:hover{border-color:#ffd86a}
+.poeBagGrid .poeSlot.sel{border-color:#ffd86a;box-shadow:0 0 0 2px rgba(255,216,106,.35),inset 0 0 12px rgba(255,216,106,.14)}
+.poeBagGrid .poeSlot.empty{cursor:default;opacity:.45;border-style:dashed}
+.poeBagGrid .poeSlot svg{max-width:82%;max-height:78%}
+.poeBagGrid .poeSlot .poeIlv{position:absolute;right:3px;bottom:1px;font-size:9px;color:#8fa2c8}
+.poeBagGrid .poeSlot .poeGemTag{position:absolute;left:3px;top:2px;font-size:9px;color:#8ef0a8}
+.poeBagGrid .poeSlot.gemCell{border-color:#2a5a6a;background:linear-gradient(170deg,#0e1e2c,#08141e)}
+.poeBagFoot{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:11px;color:#7f93b4}
+.poeBagSellRow{display:flex;gap:6px;flex-wrap:wrap}
+
+.poeDetailCard{background:rgba(8,14,26,.9);border:1px solid #2f4668;border-radius:10px;padding:10px}
+.poeDetailEmpty{color:#7f93b4;font-size:12px;line-height:1.8;padding:16px 6px;text-align:center}
+.poeDetTitleRow{display:flex;gap:10px;align-items:center}
+.poeDetIcon{width:52px;height:52px;border-radius:10px;background:linear-gradient(170deg,#14223a,#0a1220);border:1px solid #34507a;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.poeDetName{font-size:15px;font-weight:800;line-height:1.3}
+.poeDetSub{font-size:11px;color:#8ea8c8;margin-top:2px}
+.poeDetDesc{font-size:12px;color:#c8d6ee;line-height:1.65;margin-top:8px}
+.poeReqBox{margin-top:8px;padding:6px 8px;border-radius:8px;background:#0e1a2c;border:1px solid #243a5a;font-size:11.5px;line-height:1.7;color:#9fb4d8}
+.poeReqBox.ok{border-color:#2a6a4a;color:#8ff0b8}
+.poeReqBox.bad{border-color:#8a4034;color:#ffb0a0;background:#241214}
+.poeAffList{margin-top:6px;font-size:12px;line-height:1.75;color:#b8cae8}
+.poeLegTxt{margin-top:6px;font-size:12px;color:#ffa040;line-height:1.6;border-left:2px solid #ffa040;padding-left:6px}
+
+.poeSocketChain{margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px;border-radius:10px;background:#0a1424;border:1px solid #22344e}
+.poeSockNodeWrap{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:46px}
+.poeSocketCircle{width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#1c2c48,#0a1220);border:2px solid #4a648c;color:#cfe0f8;cursor:pointer;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0}
+.poeSocketCircle.sel{border-color:#ffd86a}
+.poeSocketCircle.filled{background:radial-gradient(circle at 35% 30%,#243a2a,#0e1c14)}
+.poeSockNodeLb{font-size:9px;color:#8ea8c8;text-align:center;line-height:1.25;max-width:52px}
+.poeSockBridge{flex:1 1 10px;height:2px;background:repeating-linear-gradient(90deg,#3a5a8a 0 4px,transparent 4px 8px);min-width:8px}
+.poeEmptyDot{width:12px;height:12px;border-radius:50%;border:1px dashed #4a648c;display:inline-block}
+.poeSockPlus{font-size:11px;color:#7f93b4}
+.poeNoSock{font-size:11px;color:#7f93b4}
+.poeEmbedRow{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}
+.poeEmbedEqName{font-size:11px;color:#8ea8c8;margin-right:2px}
+.poeEmbedBtn{background:#1a2e1c;border:1px solid #3a8a5a;color:#a8f0c0;border-radius:6px;padding:3px 7px;font-size:11px;cursor:pointer}
+.poeEmbedBtn:hover{background:#244a2c;color:#fff}
+.poeEmbedBtn small{font-size:9.5px;color:#8fc8a0;margin-left:2px}
+.poeGemPickList{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.poeGemChip{background:#12243a;border:1px solid #3a6a9a;color:#b8e0ff;border-radius:6px;padding:2px 7px;font-size:11px;cursor:pointer}
+.poeGemChip.sup{background:#122c1c;border-color:#3a8a5a;color:#a8f0c0}
+.poeGemChip small{font-size:9.5px;color:#8ea8c8;margin-left:3px}
+.poeSockActionRow{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.poeDetBtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.poeBtn{background:#16243a;border:1px solid #34507a;color:#cfe0f8;border-radius:7px;padding:6px 10px;font-size:12px;cursor:pointer;font-weight:600}
+.poeBtn:hover{border-color:#ffd86a;color:#ffe08a}
+.poeBtn.gold{background:linear-gradient(170deg,#3a2e12,#241c0a);border-color:#c8a45c;color:#ffd86a}
+.poeBtn.gold:hover{background:#4a3a16;color:#fff}
+.poeBtn.danger{background:#2a1414;border-color:#8a4034;color:#ffb0a0}
+.poeBtn.danger:hover{background:#421c1c;color:#fff}
+.poeBtn.sm{padding:3px 7px;font-size:11px}
+.poeMiniNote{font-size:11px;color:#8ea8c8;line-height:1.6}
+.poeMiniStatCard{margin-top:8px;padding:8px;border-radius:8px;background:#0c1628;border:1px solid #22344e;font-size:11.5px;color:#9fb4d8;line-height:1.7}
+.poeBenchBox{margin-top:8px;padding:8px;border-radius:8px;background:#0e1a24;border:1px solid #244056}
+.poeBenchTitle{font-size:12px;font-weight:700;color:#cfe0f8;margin-bottom:4px}
+.poeModeBox{margin-top:8px;font-size:11px;color:#8ea8c8}
+
+/* ---- 技能页面修补 ---- */
+.poeSkillBanner{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 10px;border-radius:10px;background:linear-gradient(90deg,#0e1c30,#101a2c);border:1px solid #2a466e;margin-bottom:8px;font-size:12px;color:#c8d8f0;line-height:1.6}
+.poeSkillBannerR{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.poeChip{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10.5px;border:1px solid #34507a;color:#b8cae8;background:#101c30;white-space:nowrap}
+.poeChip.green{border-color:#2a8a5a;color:#8ff0b8;background:#0e2418}
+.poeChip.red{border-color:#a84034;color:#ffb0a0;background:#2a1414}
+.poeChip.orange{border-color:#a87a2a;color:#ffcf80;background:#2a1e0c}
+.poeChip.blue{border-color:#3a6aa8;color:#9fdcff;background:#0e1e30}
+.poeChip.gold{border-color:#c8a45c;color:#ffd86a;background:#2a210c}
+.poeChip.dim{border-color:#2a3e5c;color:#7f93b4}
+.poeWTLine{display:flex;gap:4px;flex-wrap:wrap;margin:3px 0}
+.poeSlotCard.wMismatch{border-color:#8a4034 !important;background:linear-gradient(170deg,#241416,#140c0e) !important}
+.poeSlotCard.wMismatch .scName{color:#ffb0a0 !important}
+.poeSkillsLayout{display:grid;grid-template-columns:minmax(300px,1.05fr) minmax(320px,1fr);gap:10px;align-items:start}
+.poeTargetRow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:6px;font-size:11.5px;color:#9fb4d8}
+.poeSkillGemGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:5px}
+.poeSupGemGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:5px}
+.poeGemCard{display:flex;gap:6px;align-items:center;padding:5px 6px;border-radius:8px;background:#0e1a2c;border:1px solid #22344e;cursor:pointer}
+.poeGemCard:hover{border-color:#ffd86a}
+.poeGemCard.on{border-color:#ffd86a;box-shadow:0 0 0 2px rgba(255,216,106,.25)}
+.poeGemCard.dis{opacity:.55;cursor:not-allowed}
+.poeGemCardTx{min-width:0;line-height:1.35}
+.poeGemCardTx .gName{font-size:12px;font-weight:700;color:#e8eefc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.poeGemCardTx .gTag{font-size:10.5px;color:#8ea8c8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.poeMiniWT{display:inline-block;font-size:10px;padding:0 4px;border-radius:4px;border:1px solid #2a8a5a;color:#8ff0b8;margin-left:2px}
+.poeMiniWT.bad{border-color:#a84034;color:#ffb0a0}
+.poeEmptyHex{opacity:.5}
+.poeGemTag{font-size:9.5px;color:#8ef0a8}
+.poeMiniWT{vertical-align:middle}
+
+/* ---- 共享星盘 ---- */
+#talentSvg{width:100%;height:auto;display:block;user-select:none}
+#talentSvg .tlink{stroke:#2c4266;stroke-width:1.6;stroke-dasharray:3 4}
+#talentSvg .tlink.on{stroke:#f2cb6c;stroke-width:2.4;stroke-dasharray:none;filter:drop-shadow(0 0 3px rgba(242,203,108,.65))}
+#talentSvg .tnode{cursor:pointer}
+#talentSvg .tnode circle.ring{fill:#101a2e;stroke:#546b96;stroke-width:2}
+#talentSvg .tnode:hover circle.ring{stroke:#fff0b8;filter:drop-shadow(0 0 7px #ffd86a)}
+#talentSvg .tnode.on circle.ring{fill:#3b2e14;stroke:#ffcf5a;filter:drop-shadow(0 0 7px rgba(255,207,90,.7))}
+#talentSvg .tnode.okable circle.ring{stroke:#b7c8e8}
+#talentSvg .tnode.isMajor .tLab{opacity:1;font-weight:700}
+#talentSvg .tnode .tLab{fill:#8fa2c8;font-size:10.5px;text-anchor:middle;pointer-events:none;font-family:"Microsoft YaHei",sans-serif}
+#talentSvg .tnode.on .tLab{fill:#ffe49e;font-weight:700}
+#talentSvg .tnode text{pointer-events:none;font-family:"Microsoft YaHei",sans-serif}
+
+/* ---- 移动端适配（面板宽度/装备台网格） ---- */
+body.lp-mobile #invPanel.panel{width:calc(100vw - 10px) !important;max-height:90dvh}
+body.lp-mobile #invPanel .poeHubWrap{padding:10px 8px 12px;max-height:88dvh}
+body.lp-mobile .poeHubGrid{grid-template-columns:1fr}
+body.lp-mobile .poeHubTitle{font-size:15px}
+body.lp-mobile .poeHubSub{display:block;margin-left:0}
+body.lp-mobile .poeDoll{grid-template-rows:repeat(4,minmax(66px,auto))}
+body.lp-mobile .poeBagGrid{grid-template-columns:repeat(5,1fr)}
+body.lp-mobile .poeSkillsLayout{grid-template-columns:1fr}
+body.lp-mobile .poeSkillGemGrid,body.lp-mobile .poeSupGemGrid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+body.lp-mobile .poeSocketCircle{width:34px;height:34px}
+@media (max-width: 980px) {
+  .poeHubGrid{grid-template-columns:1fr 1fr}
+  .poeColDetail{grid-column:1/-1}
+}
+/* ---- 技能栏：武器不符未就绪状态 ---- */
+.skill.wMismatch{outline:1px solid #a84034;filter:saturate(.5) brightness(.8)}
+.skill.wMismatch .key{color:#ffb0a0}
