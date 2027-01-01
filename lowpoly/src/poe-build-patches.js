@@ -913,52 +913,134 @@ import * as POE_AUTO from "./lp-poe-auto.js";`);
 
 
 
-  /* ---- 20. 云服务器/无显卡软渲染与低画质真实降载（用户明确要求云机把画质拉低跑通功能） ---- */
+  /* ---- 20. 画质链路：硬件检测 + 五档（像素/性能/流畅/标准/高清）实时切换 + 软渲染降载 ---- */
+  rep(`import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';`,
+`import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';`);
+
   rep(`  renderer.info.autoReset=false;
   renderer.setPixelRatio(LP_MOBILE.qualityMode==="low"?Math.min(1.1,window.devicePixelRatio||1):Math.min(1.6,window.devicePixelRatio||1));`,
 `  renderer.info.autoReset=false;
   try{
     const _gl=renderer.getContext(),_dbg=_gl.getExtension("WEBGL_debug_renderer_info");
     const _rname=String(_dbg?_gl.getParameter(_dbg.UNMASKED_RENDERER_WEBGL):"");
-    window.__softGL=/swiftshader|llvmpipe|software|basic render|llvm/i.test(_rname);
     window.__glRendererName=_rname;
-  }catch(_e){window.__softGL=false;}
-  window.lpEffectivePixelRatio=function(hi){
+    const _rl=_rname.toLowerCase();
+    window.__softGL=/swiftshader|llvmpipe|software|basic render|llvm/i.test(_rname);
+    window.__gpuClass=window.__softGL?"soft":(/nvidia|geforce|rtx|radeon|apple m[0-9]/.test(_rl)?"discrete":/intel|uhd|iris|arc|adreno|mali|powervr|apple gpu/.test(_rl)?"igp":"unknown");
+  }catch(_e){window.__softGL=false;window.__gpuClass="unknown";}
+  LP_MOBILE.resolveQuality();
+  // 各档像素比。像素档按“整倍数最近邻放大”取整：每个游戏像素占整数个设备像素，边缘才干净、不抖
+  window.lpEffectivePixelRatio=function(mode){
+    mode=LP_MOBILE.TIERS[mode]?mode:"low";
     const _pxq=+(QS.get("pxratio")||0);
     if(_pxq>0.2&&_pxq<=2)return _pxq;
     const dpr=window.devicePixelRatio||1;
-    if(window.__softGL)return hi?0.7:0.5;
-    return hi?Math.min(1.6,dpr):Math.min(1.0,Math.max(0.8,Math.min(1.1,dpr)));
+    if(window.__softGL)return {pixel:0.34,perf:0.4,low:0.5,standard:0.6,high:0.7}[mode];
+    if(mode==="pixel"){
+      const devW=Math.max(1,Math.round(VW*dpr)),k=Math.max(1,Math.round(devW/(LP_MOBILE.isMobile?280:480)));
+      return Math.max(1,Math.floor(devW/k))/VW;
+    }
+    if(mode==="high")return Math.min(1.6,Math.max(1.5,dpr)); // 低 dpr 显示器上做 1.5× 超采样，和标准档拉开差距
+    if(mode==="standard")return Math.min(1.0,Math.max(0.75,dpr));
+    if(mode==="perf")return Math.min(0.6,Math.max(0.4,dpr*0.5));
+    return Math.min(1.0,Math.max(0.8,Math.min(1.1,dpr)));
   };
-  window.lpApplyLowPostFx=function(hi){
-    FX.bloom=!!hi;if(fxState.bloomPass)fxState.bloomPass.enabled=!!hi;
-    FX.ao=!!(hi&&!LP_MOBILE.isMobile);if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
-    renderer.__directDraw=!hi||(!FX.bloom&&!FX.ao);
+  // 统一绘制路径：有任何启用的后处理就走 composer，否则直连渲染省开销（FX 面板手动开关后也会同步）
+  window.lpSyncDrawPath=function(){
+    renderer.__directDraw=!FX.bloom&&!FX.ao&&!(window.__lpPixelPass&&window.__lpPixelPass.enabled);
   };
-  renderer.setPixelRatio(window.lpEffectivePixelRatio(LP_MOBILE.qualityMode==="high"));`)
+  // 后处理开关 + 像素放大样式，全部按档位配置表驱动
+  window.lpApplyLowPostFx=function(mode){
+    const t=LP_MOBILE.tier(mode);
+    FX.bloom=!!t.bloom;if(fxState.bloomPass)fxState.bloomPass.enabled=FX.bloom;
+    FX.ao=!!t.ao&&!LP_MOBILE.isMobile;if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
+    if(window.__lpPixelPass){window.__lpPixelPass.enabled=!!t.pixel;const sz=renderer.getDrawingBufferSize(new THREE.Vector2());window.__lpPixelPass.uniforms.uTexel.value.set(1/Math.max(1,sz.x),1/Math.max(1,sz.y));}
+    window.lpSyncDrawPath();
+    if(renderer.domElement)renderer.domElement.classList.toggle("lp-pixelated",!!t.pixel);
+  };
+  renderer.setPixelRatio(window.lpEffectivePixelRatio(LP_MOBILE.qualityMode));`)
+
+  rep(`  composer.addPass(new OutputPass());`,
+`  composer.addPass(new OutputPass());
+  // 像素档：低分辨率渲染 → 0.5 像素软采样（吃掉贴图单像素碎噪，保留硬边）→ 色阶量化 + 轻微有序抖动 → CSS 最近邻放大
+  window.__lpPixelPass=new ShaderPass({
+    uniforms:{tDiffuse:{value:null},uLevels:{value:10},uDither:{value:0.2},uTexel:{value:new THREE.Vector2(1/480,1/270)}},
+    vertexShader:"varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
+    fragmentShader:[
+      "uniform sampler2D tDiffuse;uniform float uLevels;uniform float uDither;uniform vec2 uTexel;varying vec2 vUv;",
+      "float bayer2(vec2 a){a=floor(a);return fract(a.x/2.0+a.y*a.y*0.75);}",
+      "void main(){",
+      "  vec2 o=uTexel*0.5;",
+      "  vec3 c=texture2D(tDiffuse,vUv).rgb*0.5;",
+      "  c+=texture2D(tDiffuse,vUv+vec2(o.x,o.y)).rgb*0.125;",
+      "  c+=texture2D(tDiffuse,vUv+vec2(-o.x,o.y)).rgb*0.125;",
+      "  c+=texture2D(tDiffuse,vUv+vec2(o.x,-o.y)).rgb*0.125;",
+      "  c+=texture2D(tDiffuse,vUv+vec2(-o.x,-o.y)).rgb*0.125;",
+      "  float b=bayer2(0.5*gl_FragCoord.xy)*0.25+bayer2(gl_FragCoord.xy);",
+      "  c+=(b-0.47)*uDither/uLevels;",
+      "  c=floor(c*uLevels+0.5)/uLevels;",
+      "  gl_FragColor=vec4(c,1.0);",
+      "}"
+    ].join("\\n")
+  });
+  window.__lpPixelPass.enabled=false;
+  composer.addPass(window.__lpPixelPass);`);
+
+  rep(`window.addEventListener("resize",()=>{
+  VW=window.innerWidth;VH=window.innerHeight;
+  camera.aspect=VW/VH;camera.updateProjectionMatrix();
+  renderer.setSize(VW,VH);composer.setSize(VW,VH);
+});`,
+`window.addEventListener("resize",()=>{
+  VW=window.innerWidth;VH=window.innerHeight;
+  camera.aspect=VW/VH;camera.updateProjectionMatrix();
+  if(window.lpEffectivePixelRatio){const pr=window.lpEffectivePixelRatio(LP_MOBILE.qualityMode);renderer.setPixelRatio(pr);if(composer.setPixelRatio)composer.setPixelRatio(pr);}
+  renderer.setSize(VW,VH);composer.setSize(VW,VH);
+});`);
+
+  rep(`  if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
+  if(fxState.bloomPass)fxState.bloomPass.enabled=FX.bloom;`,
+`  if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
+  if(fxState.bloomPass)fxState.bloomPass.enabled=FX.bloom;
+  if(window.lpSyncDrawPath)window.lpSyncDrawPath();`);
 
   rep(`function applyLPQuality(mode){
   const hi=mode==="high";
   renderer.setPixelRatio(hi?Math.min(1.6,window.devicePixelRatio||1):Math.min(1.1,window.devicePixelRatio||1));
   renderer.setSize(VW,VH);composer.setSize(VW,VH);
   renderer.shadowMap.enabled=hi;dirLight.castShadow=hi;
-  setFX("ao",hi&&!LP_MOBILE.isMobile);`,
-`function applyLPQuality(mode){
-  const hi=mode==="high";
-  renderer.setPixelRatio(window.lpEffectivePixelRatio(hi));
-  renderer.setSize(VW,VH);composer.setSize(VW,VH);
-  renderer.shadowMap.enabled=hi;dirLight.castShadow=hi;
   setFX("ao",hi&&!LP_MOBILE.isMobile);
-  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(hi);`)
+  LP_VFX.setQualityScale(hi?1.0:0.68);
+  scene.traverse(o=>{if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(mm=>{mm.needsUpdate=true;});});
+  if(playerMesh)playerMesh.traverse(o=>{if(o.isMesh)o.castShadow=hi;});
+  for(const m of monsters)if(m.mesh)m.mesh.traverse(o=>{if(o.isMesh)o.castShadow=hi;});
+}`,
+`function applyLPQuality(mode){
+  const t=LP_MOBILE.tier(mode),pr=window.lpEffectivePixelRatio?window.lpEffectivePixelRatio(mode):1;
+  renderer.setPixelRatio(pr);renderer.setSize(VW,VH);
+  if(composer.setPixelRatio)composer.setPixelRatio(pr);composer.setSize(VW,VH);
+  renderer.shadowMap.enabled=!!t.shadow;dirLight.castShadow=!!t.shadow;
+  setFX("ao",!!t.ao&&!LP_MOBILE.isMobile);
+  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(mode);
+  LP_VFX.setQualityScale(t.vfx);
+  scene.traverse(o=>{if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(mm=>{mm.needsUpdate=true;});});
+  if(playerMesh)playerMesh.traverse(o=>{if(o.isMesh)o.castShadow=!!t.shadow;});
+  for(const m of monsters)if(m.mesh)m.mesh.traverse(o=>{if(o.isMesh)o.castShadow=!!t.shadow;});
+}`)
 
   rep(`  if(LP_MOBILE.qualityMode==="low"){FX.ao=false;if(fxState.aoPass)fxState.aoPass.enabled=false;}`,
-`  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(LP_MOBILE.qualityMode==="high");
+`  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(LP_MOBILE.qualityMode);
   else if(LP_MOBILE.qualityMode==="low"){FX.ao=false;if(fxState.aoPass)fxState.aoPass.enabled=false;}`)
 
   rep(`  renderer.info.reset();composer.render();window.__frameDrawStats={calls:renderer.info.render.calls,tris:renderer.info.render.triangles};`,
 `  renderer.info.reset();
   if(renderer.__directDraw)renderer.render(scene,camera);else composer.render();
   window.__frameDrawStats={calls:renderer.info.render.calls,tris:renderer.info.render.triangles};`)
+
+  // 测试钩子：暴露 composer（校验后处理缓冲与画布像素比一致）
+  rep(`get renderer(){return renderer},get camera(){return camera},`,
+      `get renderer(){return renderer},get camera(){return camera},get composer(){return composer},`)
 
 
 

@@ -619,7 +619,9 @@ try {
     await sleep(100);
     await h.key("k", "KeyK"); await sleep(150);
     await h.clickSelector('#buildPanel [data-bptab="class"]'); await sleep(150);
-    // 先重置
+    // 先重置（按钮在星图下方，先滚进可视区再真实点击）
+    await h.evalJs(`(()=>{const pg=document.getElementById('bpPage_class');const btn=document.querySelector('#bpPage_class [data-act="resettal"]');if(btn){const r=btn.getBoundingClientRect(), pr=pg.getBoundingClientRect();pg.scrollTop+=r.top-pr.top-90;}})()`);
+    await sleep(120);
     await h.clickSelector('#bpPage_class [data-act="resettal"]'); await sleep(150);
     const p0 = await h.evalJs(`({tal:D.player.talents.length, pts:D.player.talentPoints, str:D.stats().str})`);
     // 根节点 b1 在星图里的位置可能超出可视区域，先滚动到星图再点击

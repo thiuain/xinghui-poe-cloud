@@ -77,7 +77,7 @@ import {LP_AUDIO} from "./lp-audio.js";
 import {LP_MOBILE} from "./lp-mobile.js";`);
 rep("const FX={normal:true,ao:true,fog:true,aces:true,bloom:true};",
 `LP_MOBILE.detect();
-const FX={normal:true,ao:LP_MOBILE.qualityMode!=="low",fog:true,aces:true,bloom:true};`);
+const FX={normal:true,ao:LP_MOBILE.qualityMode==="high",fog:true,aces:true,bloom:true};`);
 rep("fog:new THREE.Fog(0x101722,7,28)", "fog:new THREE.Fog(0x0f1420,26,60)");
 
 // ================= 3. 奇幻主题命名（m.type 原字符串不动） =================

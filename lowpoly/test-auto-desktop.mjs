@@ -2,9 +2,11 @@
 import { launchLP } from "./lp-harness.mjs";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const html = path.resolve("/home/user/Doubao/chats/38462453412985346/xy-poe/versions/星辉秘境-3D低模移动版.html");
-const outDir = path.resolve("/home/user/Doubao/chats/38462453412985346/xy-poe/lowpoly/test-out/auto-desktop");
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const html = process.argv[2] || path.resolve(HERE, "..", "versions", "星辉秘境-3D低模移动版.html");
+const outDir = path.join(HERE, "test-out", "auto-desktop");
 fs.mkdirSync(outDir, { recursive: true });
 fs.mkdirSync(path.join(outDir, "portraits"), { recursive: true });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -256,7 +258,7 @@ try {
         log.potion.potAfter === 2 &&
         log.aura.onBefore === true && log.aura.onAfter === true &&
         log.manualOverride.midManual.targetNull && log.manualOverride.midManual.pathEmpty &&
-        log.gold.gained === 77;
+        log.gold.gained >= 77; // 自动拾取的掉落可能同帧入账，只保证磁吸 77 金币必然到账
       return { pass, ...log };
     })()`);
     return r;
@@ -294,7 +296,8 @@ try {
       if (D.player.cls !== ${JSON.stringify(cls)}) D.switchPlayerClass(${JSON.stringify(cls)}, false);
       const w = D.poe.giveItem('weapon', 0, ${JSON.stringify(wt)}, 4); w.req = {}; D.poe.equipItem(w.uid);
       D.poe.execAutoSkills(); D.recalc(false); D.gameTick(0.05);
-      for (let k = 0; k < 3; k++) { D.playerMesh && D.scene && 0; }
+      // 等主循环真实跑两帧：renderFrame 里的模型懒重建（clsId / 武器变化 → dispose + 重建）必须先发生，否则拍到上一职业的旧模型
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       let scene = D.playerMesh; while (scene && !scene.isScene) scene = scene.parent;
       // 手动触发模型同步与一次技能动作
       if (${JSON.stringify(skill)}) { const idx = D.player.slots.findIndex(s => s.skill === ${JSON.stringify(skill)}); if (idx >= 0) { D.player.cds[idx] = 0; D.player.mp = 999; D.castSlot(idx, { tx: D.player.x + 3, ty: D.player.y, auto: false }); } }

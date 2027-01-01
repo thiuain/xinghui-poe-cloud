@@ -620,6 +620,7 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
 import {RoomEnvironment} from "three/addons/environments/RoomEnvironment.js";
 import {GTAOPass} from "three/addons/postprocessing/GTAOPass.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
@@ -644,7 +645,7 @@ const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const QS=new URLSearchParams(location.search);
 const SHOT=QS.get("shot")==="1",BENCH=QS.get("bench")==="1";
 LP_MOBILE.detect();
-const FX={normal:true,ao:LP_MOBILE.qualityMode!=="low",fog:true,aces:true,bloom:true};
+const FX={normal:true,ao:LP_MOBILE.qualityMode==="high",fog:true,aces:true,bloom:true};
 if(QS.has("fx")){const raw=QS.get("fx")||"";const _on=raw==="all"?Object.keys(FX):raw.split(",").map(v=>v.trim()).filter(Boolean);for(const k in FX)FX[k]=_on.includes(k);}
 const SEED_BASE=Number(QS.get("seed")||20261229)>>>0;
 function reseed(){let q=SEED_BASE;Math.random=()=>{q=(q+0x6D2B79F5)>>>0;let t=Math.imul(q^(q>>>15),1|q);t=(t+Math.imul(t^(t>>>7),61|t))^t;return ((t^(t>>>14))>>>0)/4294967296;};}
@@ -3581,22 +3582,42 @@ function initEngine(){
   try{
     const _gl=renderer.getContext(),_dbg=_gl.getExtension("WEBGL_debug_renderer_info");
     const _rname=String(_dbg?_gl.getParameter(_dbg.UNMASKED_RENDERER_WEBGL):"");
-    window.__softGL=/swiftshader|llvmpipe|software|basic render|llvm/i.test(_rname);
     window.__glRendererName=_rname;
-  }catch(_e){window.__softGL=false;}
-  window.lpEffectivePixelRatio=function(hi){
+    const _rl=_rname.toLowerCase();
+    window.__softGL=/swiftshader|llvmpipe|software|basic render|llvm/i.test(_rname);
+    window.__gpuClass=window.__softGL?"soft":(/nvidia|geforce|rtx|radeon|apple m[0-9]/.test(_rl)?"discrete":/intel|uhd|iris|arc|adreno|mali|powervr|apple gpu/.test(_rl)?"igp":"unknown");
+  }catch(_e){window.__softGL=false;window.__gpuClass="unknown";}
+  LP_MOBILE.resolveQuality();
+  // 各档像素比。像素档按“整倍数最近邻放大”取整：每个游戏像素占整数个设备像素，边缘才干净、不抖
+  window.lpEffectivePixelRatio=function(mode){
+    mode=LP_MOBILE.TIERS[mode]?mode:"low";
     const _pxq=+(QS.get("pxratio")||0);
     if(_pxq>0.2&&_pxq<=2)return _pxq;
     const dpr=window.devicePixelRatio||1;
-    if(window.__softGL)return hi?0.7:0.5;
-    return hi?Math.min(1.6,dpr):Math.min(1.0,Math.max(0.8,Math.min(1.1,dpr)));
+    if(window.__softGL)return {pixel:0.34,perf:0.4,low:0.5,standard:0.6,high:0.7}[mode];
+    if(mode==="pixel"){
+      const devW=Math.max(1,Math.round(VW*dpr)),k=Math.max(1,Math.round(devW/(LP_MOBILE.isMobile?280:480)));
+      return Math.max(1,Math.floor(devW/k))/VW;
+    }
+    if(mode==="high")return Math.min(1.6,Math.max(1.5,dpr)); // 低 dpr 显示器上做 1.5× 超采样，和标准档拉开差距
+    if(mode==="standard")return Math.min(1.0,Math.max(0.75,dpr));
+    if(mode==="perf")return Math.min(0.6,Math.max(0.4,dpr*0.5));
+    return Math.min(1.0,Math.max(0.8,Math.min(1.1,dpr)));
   };
-  window.lpApplyLowPostFx=function(hi){
-    FX.bloom=!!hi;if(fxState.bloomPass)fxState.bloomPass.enabled=!!hi;
-    FX.ao=!!(hi&&!LP_MOBILE.isMobile);if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
-    renderer.__directDraw=!hi||(!FX.bloom&&!FX.ao);
+  // 统一绘制路径：有任何启用的后处理就走 composer，否则直连渲染省开销（FX 面板手动开关后也会同步）
+  window.lpSyncDrawPath=function(){
+    renderer.__directDraw=!FX.bloom&&!FX.ao&&!(window.__lpPixelPass&&window.__lpPixelPass.enabled);
   };
-  renderer.setPixelRatio(window.lpEffectivePixelRatio(LP_MOBILE.qualityMode==="high"));
+  // 后处理开关 + 像素放大样式，全部按档位配置表驱动
+  window.lpApplyLowPostFx=function(mode){
+    const t=LP_MOBILE.tier(mode);
+    FX.bloom=!!t.bloom;if(fxState.bloomPass)fxState.bloomPass.enabled=FX.bloom;
+    FX.ao=!!t.ao&&!LP_MOBILE.isMobile;if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
+    if(window.__lpPixelPass){window.__lpPixelPass.enabled=!!t.pixel;const sz=renderer.getDrawingBufferSize(new THREE.Vector2());window.__lpPixelPass.uniforms.uTexel.value.set(1/Math.max(1,sz.x),1/Math.max(1,sz.y));}
+    window.lpSyncDrawPath();
+    if(renderer.domElement)renderer.domElement.classList.toggle("lp-pixelated",!!t.pixel);
+  };
+  renderer.setPixelRatio(window.lpEffectivePixelRatio(LP_MOBILE.qualityMode));
   renderer.setSize(VW,VH);
   renderer.shadowMap.enabled=(LP_MOBILE.qualityMode==='high');
   renderer.shadowMap.type=THREE.PCFSoftShadowMap;
@@ -3695,6 +3716,29 @@ function initEngine(){
   bloomPass.enabled=FX.bloom;fxState.bloomPass=bloomPass;
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
+  // 像素档：低分辨率渲染 → 0.5 像素软采样（吃掉贴图单像素碎噪，保留硬边）→ 色阶量化 + 轻微有序抖动 → CSS 最近邻放大
+  window.__lpPixelPass=new ShaderPass({
+    uniforms:{tDiffuse:{value:null},uLevels:{value:10},uDither:{value:0.2},uTexel:{value:new THREE.Vector2(1/480,1/270)}},
+    vertexShader:"varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
+    fragmentShader:[
+      "uniform sampler2D tDiffuse;uniform float uLevels;uniform float uDither;uniform vec2 uTexel;varying vec2 vUv;",
+      "float bayer2(vec2 a){a=floor(a);return fract(a.x/2.0+a.y*a.y*0.75);}",
+      "void main(){",
+      "  vec2 o=uTexel*0.5;",
+      "  vec3 c=texture2D(tDiffuse,vUv).rgb*0.5;",
+      "  c+=texture2D(tDiffuse,vUv+vec2(o.x,o.y)).rgb*0.125;",
+      "  c+=texture2D(tDiffuse,vUv+vec2(-o.x,o.y)).rgb*0.125;",
+      "  c+=texture2D(tDiffuse,vUv+vec2(o.x,-o.y)).rgb*0.125;",
+      "  c+=texture2D(tDiffuse,vUv+vec2(-o.x,-o.y)).rgb*0.125;",
+      "  float b=bayer2(0.5*gl_FragCoord.xy)*0.25+bayer2(gl_FragCoord.xy);",
+      "  c+=(b-0.47)*uDither/uLevels;",
+      "  c=floor(c*uLevels+0.5)/uLevels;",
+      "  gl_FragColor=vec4(c,1.0);",
+      "}"
+    ].join("\n")
+  });
+  window.__lpPixelPass.enabled=false;
+  composer.addPass(window.__lpPixelPass);
   const pmrem=new THREE.PMREMGenerator(renderer);
   scene.environment=pmrem.fromScene(new RoomEnvironment(),0.06).texture;
   scene.environmentIntensity=0.3;
@@ -3705,6 +3749,7 @@ function initEngine(){
 window.addEventListener("resize",()=>{
   VW=window.innerWidth;VH=window.innerHeight;
   camera.aspect=VW/VH;camera.updateProjectionMatrix();
+  if(window.lpEffectivePixelRatio){const pr=window.lpEffectivePixelRatio(LP_MOBILE.qualityMode);renderer.setPixelRatio(pr);if(composer.setPixelRatio)composer.setPixelRatio(pr);}
   renderer.setSize(VW,VH);composer.setSize(VW,VH);
 });
 
@@ -4727,16 +4772,16 @@ function updateIsoCamera(dt,snap){
   camera.updateMatrixWorld();
 }
 function applyLPQuality(mode){
-  const hi=mode==="high";
-  renderer.setPixelRatio(window.lpEffectivePixelRatio(hi));
-  renderer.setSize(VW,VH);composer.setSize(VW,VH);
-  renderer.shadowMap.enabled=hi;dirLight.castShadow=hi;
-  setFX("ao",hi&&!LP_MOBILE.isMobile);
-  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(hi);
-  LP_VFX.setQualityScale(hi?1.0:0.68);
+  const t=LP_MOBILE.tier(mode),pr=window.lpEffectivePixelRatio?window.lpEffectivePixelRatio(mode):1;
+  renderer.setPixelRatio(pr);renderer.setSize(VW,VH);
+  if(composer.setPixelRatio)composer.setPixelRatio(pr);composer.setSize(VW,VH);
+  renderer.shadowMap.enabled=!!t.shadow;dirLight.castShadow=!!t.shadow;
+  setFX("ao",!!t.ao&&!LP_MOBILE.isMobile);
+  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(mode);
+  LP_VFX.setQualityScale(t.vfx);
   scene.traverse(o=>{if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(mm=>{mm.needsUpdate=true;});});
-  if(playerMesh)playerMesh.traverse(o=>{if(o.isMesh)o.castShadow=hi;});
-  for(const m of monsters)if(m.mesh)m.mesh.traverse(o=>{if(o.isMesh)o.castShadow=hi;});
+  if(playerMesh)playerMesh.traverse(o=>{if(o.isMesh)o.castShadow=!!t.shadow;});
+  for(const m of monsters)if(m.mesh)m.mesh.traverse(o=>{if(o.isMesh)o.castShadow=!!t.shadow;});
 }
 function renderFrame(dt,time){
   frameGuardTick();
@@ -7939,6 +7984,7 @@ function refreshFX(){
   }
   if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
   if(fxState.bloomPass)fxState.bloomPass.enabled=FX.bloom;
+  if(window.lpSyncDrawPath)window.lpSyncDrawPath();
   if(scene)scene.fog=FX.fog?fxState.fog:null;
   const want=FX.aces?THREE.ACESFilmicToneMapping:THREE.LinearToneMapping;
   if(renderer&&renderer.toneMapping!==want){
@@ -8029,7 +8075,7 @@ try{
       const x=rx*dx-fx*dy,y=rz*dx-fz*dy,l=Math.hypot(x,y)||1;return{x:x/l,y:y/l};
     }
   });
-  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(LP_MOBILE.qualityMode==="high");
+  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(LP_MOBILE.qualityMode);
   else if(LP_MOBILE.qualityMode==="low"){FX.ao=false;if(fxState.aoPass)fxState.aoPass.enabled=false;}
   if(BENCH)runBench();
   initBuildSystem();
@@ -8037,7 +8083,7 @@ try{
     get projectiles(){return projectiles},get gameState(){return gameState},
     get depth(){return depth},set depth(v){depth=v},
     get bossAlive(){return bossAlive},set bossAlive(v){bossAlive=v},
-    get stairs(){return stairs},get renderer(){return renderer},get camera(){return camera},
+    get stairs(){return stairs},get renderer(){return renderer},get camera(){return camera},get composer(){return composer},
     get zoom(){return zoom},get rigAssets(){return rigAssets},get playerMesh(){return playerMesh},genLevel,findPath,wx,wz,reveal,genItem,togglePanel,stats,castSkill,startPlay:()=>{reseed();startGame(true);},reseed,
     SKILL_DEFS,SUPPORT_DEFS,CLASSES,TALENT_NODES,PRESET_BUILDS,LEGEND_EXTRAS,
     castSlot,castSlotById:(id,opts)=>{const i=(player.slots||[]).findIndex(sl=>sl&&sl.skill===id);return i>=0?castSlot(i,opts||{}):false;},

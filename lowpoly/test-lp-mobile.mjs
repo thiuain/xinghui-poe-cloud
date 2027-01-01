@@ -79,10 +79,10 @@ try {
   await h.waitFor("window.__gameReady === true && !!window.D", 60000);
   await sleep(700);
 
-  await test("M00", "手机竖屏 390×844 加载即识别触控、默认低画质（流畅），标题页不显示触控按钮", async () => {
-    const st = await h.evalJs(`({isMobile:D.isMobile,quality:D.qualityMode,bodyTouch:document.body.classList.contains("touch"),bodyMobile:document.body.classList.contains("lp-mobile"),isTitle:document.body.classList.contains("is-title"),atkBtnDisp:getComputedStyle(document.getElementById("lpTouchActions")).display,joyDisp:getComputedStyle(document.getElementById("joystick")).display})`);
+  await test("M00", "手机竖屏 390×844 加载即识别触控、默认像素档（2D 观感）且本机推荐低模 3D，标题页不显示触控按钮", async () => {
+    const st = await h.evalJs(`({isMobile:D.isMobile,quality:D.qualityMode,rec:D.LP_MOBILE.recommendedTier,pxClass:document.querySelector("canvas").classList.contains("lp-pixelated"),bodyTouch:document.body.classList.contains("touch"),bodyMobile:document.body.classList.contains("lp-mobile"),isTitle:document.body.classList.contains("is-title"),atkBtnDisp:getComputedStyle(document.getElementById("lpTouchActions")).display,joyDisp:getComputedStyle(document.getElementById("joystick")).display})`);
     await h.screenshot("m00-portrait-title.png");
-    return { pass: st.isMobile && st.quality === "low" && st.bodyTouch && st.bodyMobile && st.isTitle && st.atkBtnDisp === "none", ...st, htmlKiB: +(htmlSize / 1024).toFixed(1), gzipKiB: +(gzipSize / 1024).toFixed(1) };
+    return { pass: st.isMobile && st.quality === "pixel" && st.rec === "low" && st.pxClass && st.bodyTouch && st.bodyMobile && st.isTitle && st.atkBtnDisp === "none", ...st, htmlKiB: +(htmlSize / 1024).toFixed(1), gzipKiB: +(gzipSize / 1024).toFixed(1) };
   });
 
   await test("M01", "真实触摸点选职业与开始远征进入游戏，竖屏 3×3 技能盘/摇杆/普攻/药瓶全部就位且互不重叠", async () => {
@@ -217,15 +217,16 @@ try {
     return { pass: Math.abs(((y1 - y0) % (Math.PI * 2)) - Math.PI / 4) < 0.08 && r.right > 1.1 && Math.abs(r.up) < r.right * 0.35, yawBefore: +y0.toFixed(3), yawAfter: +y1.toFixed(3), move: r };
   });
 
-  await test("M06", "点“画质”钮在流畅/高清间切换并更新文案与粒子缩放，手机端切回流畅", async () => {
+  await test("M06", "点“画质”钮弹出五档画质链路菜单（当前像素 ✓、推荐流畅 ★ 且不溢屏），点“流畅”后实时切到低模 3D 并关闭菜单", async () => {
     await touchTap("#lpBtnQuality");
-    await sleep(300);
-    const hi = await h.evalJs(`({q:D.qualityMode, txt:document.getElementById("lpBtnQuality").textContent, scale:D.LP_VFX.qualityScale})`);
-    await h.screenshot("m06-portrait-high-fx.png");
-    await touchTap("#lpBtnQuality");
-    await sleep(300);
-    const lo = await h.evalJs(`({q:D.qualityMode, txt:document.getElementById("lpBtnQuality").textContent, scale:D.LP_VFX.qualityScale})`);
-    return { pass: hi.q === "high" && hi.txt.includes("高清") && Math.abs(hi.scale - 1) < 0.01 && lo.q === "low" && lo.txt.includes("流畅") && Math.abs(lo.scale - 0.68) < 0.01, hi, lo };
+    await sleep(350);
+    const menu = await h.evalJs(`(()=>{const m=document.getElementById("lpQMenu");const r=m.getBoundingClientRect();return {on:m.classList.contains("on"),rows:m.querySelectorAll("[data-q]").length,cur:m.querySelector("button.cur")&&m.querySelector("button.cur").dataset.q,rec:m.querySelector("button.rec")&&m.querySelector("button.rec").dataset.q,inView:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,rect:{l:+r.left.toFixed(0),t:+r.top.toFixed(0),r:+r.right.toFixed(0),b:+r.bottom.toFixed(0)}};})()`);
+    await h.screenshot("m06-portrait-quality-menu.png");
+    await touchTap('#lpQMenu [data-q="low"]');
+    await sleep(600);
+    const lo = await h.evalJs(`({q:D.qualityMode, txt:document.getElementById("lpBtnQuality").textContent, scale:D.LP_VFX.qualityScale, menuOn:document.getElementById("lpQMenu").classList.contains("on"), px:document.querySelector("canvas").classList.contains("lp-pixelated"), pr:D.renderer.getPixelRatio()})`);
+    await h.screenshot("m06b-portrait-low3d.png");
+    return { pass: menu.on && menu.rows === 5 && menu.cur === "pixel" && menu.rec === "low" && menu.inView && lo.q === "low" && lo.txt.includes("流畅") && Math.abs(lo.scale - 0.68) < 0.01 && !lo.menuOn && !lo.px && lo.pr <= 1.0, menu, lo };
   });
 
   await test("M07", "竖屏触控打开构筑面板：宽度适配视口、页签可点、面板支持纵向滑动且不溢屏", async () => {
