@@ -4,7 +4,7 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
-import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
+import {LP_2D} from "./lp-2d.js";
 import {RoomEnvironment} from "three/addons/environments/RoomEnvironment.js";
 import {GTAOPass} from "three/addons/postprocessing/GTAOPass.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
@@ -2897,10 +2897,14 @@ function update(dt){
     if(len>dead){
       const sp=Math.min(1,(len-dead)/(1-dead))*s.spd;
       // 摇杆 dx/dy 是屏幕坐标（右/下），按当前相机矩阵换算为地面世界方向（45°斜视角下“推哪走哪”）
-      const e=camera.matrixWorld.elements;
-      let rx=e[0],rz=e[2];const rl=Math.hypot(rx,rz)||1;rx/=rl;rz/=rl;
-      let fx=-e[8],fz=-e[10];const fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
-      const nxr=(rx*joy.dx-fx*joy.dy)/len,nzr=(rz*joy.dx-fz*joy.dy)/len;
+      let nxr,nzr;
+      if(LP_2D.active){nxr=joy.dx/len;nzr=joy.dy/len;}
+      else{
+        const e=camera.matrixWorld.elements;
+        let rx=e[0],rz=e[2];const rl=Math.hypot(rx,rz)||1;rx/=rl;rz/=rl;
+        let fx=-e[8],fz=-e[10];const fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
+        nxr=(rx*joy.dx-fx*joy.dy)/len;nzr=(rz*joy.dx-fz*joy.dy)/len;
+      }
       const vx=nxr*sp*dt,vy=nzr*sp*dt;
       const nx=player.x+vx,ny=player.y+vy;
       if(walkable(Math.floor(nx),Math.floor(player.y)))player.x=nx;
@@ -2972,17 +2976,14 @@ function initEngine(){
     window.__gpuClass=window.__softGL?"soft":(/nvidia|geforce|rtx|radeon|apple m[0-9]/.test(_rl)?"discrete":/intel|uhd|iris|arc|adreno|mali|powervr|apple gpu/.test(_rl)?"igp":"unknown");
   }catch(_e){window.__softGL=false;window.__gpuClass="unknown";}
   LP_MOBILE.resolveQuality();
-  // 各档像素比。像素档按“整倍数最近邻放大”取整：每个游戏像素占整数个设备像素，边缘才干净、不抖
+  // 各档像素比。2D 档不渲染 WebGL，只保留小缓冲；其余档按设备像素比分档
   window.lpEffectivePixelRatio=function(mode){
     mode=LP_MOBILE.TIERS[mode]?mode:"low";
     const _pxq=+(QS.get("pxratio")||0);
     if(_pxq>0.2&&_pxq<=2)return _pxq;
     const dpr=window.devicePixelRatio||1;
     if(window.__softGL)return {pixel:0.34,perf:0.4,low:0.5,standard:0.6,high:0.7}[mode];
-    if(mode==="pixel"){
-      const devW=Math.max(1,Math.round(VW*dpr)),k=Math.max(1,Math.round(devW/(LP_MOBILE.isMobile?280:480)));
-      return Math.max(1,Math.floor(devW/k))/VW;
-    }
+    if(mode==="pixel")return 0.5;
     if(mode==="high")return Math.min(1.6,Math.max(1.5,dpr)); // 低 dpr 显示器上做 1.5× 超采样，和标准档拉开差距
     if(mode==="standard")return Math.min(1.0,Math.max(0.75,dpr));
     if(mode==="perf")return Math.min(0.6,Math.max(0.4,dpr*0.5));
@@ -2990,16 +2991,15 @@ function initEngine(){
   };
   // 统一绘制路径：有任何启用的后处理就走 composer，否则直连渲染省开销（FX 面板手动开关后也会同步）
   window.lpSyncDrawPath=function(){
-    renderer.__directDraw=!FX.bloom&&!FX.ao&&!(window.__lpPixelPass&&window.__lpPixelPass.enabled);
+    renderer.__directDraw=!FX.bloom&&!FX.ao;
   };
-  // 后处理开关 + 像素放大样式，全部按档位配置表驱动
+  // 后处理开关 + 2D 渲染器切换，全部按档位配置表驱动（运行时切换走像素溶解过渡，遮住首帧重建）
   window.lpApplyLowPostFx=function(mode){
     const t=LP_MOBILE.tier(mode);
     FX.bloom=!!t.bloom;if(fxState.bloomPass)fxState.bloomPass.enabled=FX.bloom;
     FX.ao=!!t.ao&&!LP_MOBILE.isMobile;if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
-    if(window.__lpPixelPass){window.__lpPixelPass.enabled=!!t.pixel;const sz=renderer.getDrawingBufferSize(new THREE.Vector2());window.__lpPixelPass.uniforms.uTexel.value.set(1/Math.max(1,sz.x),1/Math.max(1,sz.y));}
     window.lpSyncDrawPath();
-    if(renderer.domElement)renderer.domElement.classList.toggle("lp-pixelated",!!t.pixel);
+    LP_2D.setActive(!!t.pixel,{animate:true});
   };
   renderer.setPixelRatio(window.lpEffectivePixelRatio(LP_MOBILE.qualityMode));
   renderer.setSize(VW,VH);
@@ -3100,29 +3100,6 @@ function initEngine(){
   bloomPass.enabled=FX.bloom;fxState.bloomPass=bloomPass;
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
-  // 像素档：低分辨率渲染 → 0.5 像素软采样（吃掉贴图单像素碎噪，保留硬边）→ 色阶量化 + 轻微有序抖动 → CSS 最近邻放大
-  window.__lpPixelPass=new ShaderPass({
-    uniforms:{tDiffuse:{value:null},uLevels:{value:10},uDither:{value:0.2},uTexel:{value:new THREE.Vector2(1/480,1/270)}},
-    vertexShader:"varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-    fragmentShader:[
-      "uniform sampler2D tDiffuse;uniform float uLevels;uniform float uDither;uniform vec2 uTexel;varying vec2 vUv;",
-      "float bayer2(vec2 a){a=floor(a);return fract(a.x/2.0+a.y*a.y*0.75);}",
-      "void main(){",
-      "  vec2 o=uTexel*0.5;",
-      "  vec3 c=texture2D(tDiffuse,vUv).rgb*0.5;",
-      "  c+=texture2D(tDiffuse,vUv+vec2(o.x,o.y)).rgb*0.125;",
-      "  c+=texture2D(tDiffuse,vUv+vec2(-o.x,o.y)).rgb*0.125;",
-      "  c+=texture2D(tDiffuse,vUv+vec2(o.x,-o.y)).rgb*0.125;",
-      "  c+=texture2D(tDiffuse,vUv+vec2(-o.x,-o.y)).rgb*0.125;",
-      "  float b=bayer2(0.5*gl_FragCoord.xy)*0.25+bayer2(gl_FragCoord.xy);",
-      "  c+=(b-0.47)*uDither/uLevels;",
-      "  c=floor(c*uLevels+0.5)/uLevels;",
-      "  gl_FragColor=vec4(c,1.0);",
-      "}"
-    ].join("\n")
-  });
-  window.__lpPixelPass.enabled=false;
-  composer.addPass(window.__lpPixelPass);
   const pmrem=new THREE.PMREMGenerator(renderer);
   scene.environment=pmrem.fromScene(new RoomEnvironment(),0.06).texture;
   scene.environmentIntensity=0.3;
@@ -3135,6 +3112,7 @@ window.addEventListener("resize",()=>{
   camera.aspect=VW/VH;camera.updateProjectionMatrix();
   if(window.lpEffectivePixelRatio){const pr=window.lpEffectivePixelRatio(LP_MOBILE.qualityMode);renderer.setPixelRatio(pr);if(composer.setPixelRatio)composer.setPixelRatio(pr);}
   renderer.setSize(VW,VH);composer.setSize(VW,VH);
+  if(LP_2D.active)LP_2D.resize();
 });
 
 /* ---------------- 程序化纹理 ---------------- */
@@ -3453,6 +3431,7 @@ function buildLPPropsIntoDungeon(){
   placePropGroup("chest_gold",chests,false,0xd0a458);
   placePropGroup("rubble_half",rubble,false,0x8e96a4);
   placePropGroup("coin_stack_medium",coins,false,0xffd24a);
+  window.__lpDecor={barrels,crates,chests,rubble,coins};
 }
 function buildDungeon(){
   if(dungeonGroup){scene.remove(dungeonGroup);
@@ -4169,6 +4148,7 @@ function applyLPQuality(mode){
 }
 function renderFrame(dt,time){
   frameGuardTick();
+  if(LP_2D.active){shake=Math.max(0,shake-dt*1.4);updateParticles(dt);updateEmbers(dt,time);updateFX(dt);LP_2D.render(dt,time,shake);return;}
   // 玩家（按职业懒同步模型：换职/预设/读档全覆盖）
   if(playerMesh&&playerMesh.userData.clsId!==player.cls){
     disposeLPInstance(playerMesh);
@@ -4361,6 +4341,7 @@ function updateTorchPool(dt,time){
 const raycaster=new THREE.Raycaster(),groundPlane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
 cv.style.touchAction="none";
 function pickWorld(e){
+  if(LP_2D.active)return LP_2D.pickWorld(e);
   const r=cv.getBoundingClientRect();
   const nx=((e.clientX-r.left)/r.width)*2-1,ny=-((e.clientY-r.top)/r.height)*2+1;
   raycaster.setFromCamera({x:nx,y:ny},camera);
@@ -4395,6 +4376,7 @@ function keyboardMoveVec(){
   const e=camera.matrixWorld.elements;
   let rx=e[0],rz=e[2],rl=Math.hypot(rx,rz)||1;rx/=rl;rz/=rl;
   let fx=-e[8],fz=-e[10],fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
+  if(LP_2D.active)return{x:ix/(Math.hypot(ix,iy)||1),y:-iy/(Math.hypot(ix,iy)||1)};
   const wxv=rx*ix+fx*iy,wzv=rz*ix+fz*iy,l=Math.hypot(wxv,wzv)||1;
   return{x:wxv/l,y:wzv/l};
 }
@@ -7453,18 +7435,21 @@ try{
     applyQuality:(m)=>applyLPQuality(m),
     cycleCamYaw:()=>{camYawTarget+=Math.PI/4;},
     screenToWorldDir:(dx,dy)=>{
+      if(LP_2D.active)return{x:dx,y:dy};
       const e=camera.matrixWorld.elements;
       let rx=e[0],rz=e[2];const rl=Math.hypot(rx,rz)||1;rx/=rl;rz/=rl;
       let fx=-e[8],fz=-e[10];const fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
       const x=rx*dx-fx*dy,y=rz*dx-fz*dy,l=Math.hypot(x,y)||1;return{x:x/l,y:y/l};
     }
   });
+  LP_2D.init({cv3d:cv,state:()=>({player,monsters,minions,drops,projectiles,floaters,corpses,grounds,delayedFalls,grid,explored,MW,MH,stairs,bossAlive,torchLights,props,RARITY,gameState})});
+  window.LP_2D=LP_2D;
   if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(LP_MOBILE.qualityMode);
   else if(LP_MOBILE.qualityMode==="low"){FX.ao=false;if(fxState.aoPass)fxState.aoPass.enabled=false;}
   if(BENCH)runBench();
   initBuildSystem();
   window.D={get player(){return player},get monsters(){return monsters},get drops(){return drops},
-    get projectiles(){return projectiles},get gameState(){return gameState},
+    get projectiles(){return projectiles},get gameState(){return gameState},twoD:()=>LP_2D,
     get depth(){return depth},set depth(v){depth=v},
     get bossAlive(){return bossAlive},set bossAlive(v){bossAlive=v},
     get stairs(){return stairs},get renderer(){return renderer},get camera(){return camera},get composer(){return composer},
@@ -7536,7 +7521,7 @@ try{
     lpStats:()=>({loaded:LP_ASSETS.loaded,stats:LP_ASSETS.stats,modelKeys:Object.keys(LP_ASSETS.models),propKeys:Object.keys(LP_ASSETS.propGeos),playerModel:playerMesh?playerMesh.userData.clsId:null,playerModelKey:playerMesh&&playerMesh.userData.rig?playerMesh.userData.rig.modelKey:null}),
     rigDurations:(mk)=>{const m=LP_ASSETS.models[mk||"slayer"];if(!m)return{};const o={};for(const c of m.gltf.animations)o[c.name]=+c.duration.toFixed(3);return o;},
     closeAllPanels:()=>{for(const id of ["buildPanel","invPanel","charPanel","tooltip","buildTip"]){const e=document.getElementById(id);if(e)e.style.display="none";}if(rebindCapture)stopRebindCapture();},
-    screenToWorldDir:(dx,dy)=>{const e=camera.matrixWorld.elements;let rx=e[0],rz=e[2],rl=Math.hypot(rx,rz)||1;rx/=rl;rz/=rl;let fx=-e[8],fz=-e[10],fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;const x=rx*dx-fx*dy,y=rz*dx-fz*dy,l=Math.hypot(x,y)||1;return{x:x/l,y:y/l};},
+    screenToWorldDir:(dx,dy)=>{if(LP_2D.active)return{x:dx,y:dy};const e=camera.matrixWorld.elements;let rx=e[0],rz=e[2],rl=Math.hypot(rx,rz)||1;rx/=rl;rz/=rl;let fx=-e[8],fz=-e[10],fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;const x=rx*dx-fx*dy,y=rz*dx-fz*dy,l=Math.hypot(x,y)||1;return{x:x/l,y:y/l};},
     rebuildPlayerMeshNow:()=>{if(playerMesh)disposeLPInstance(playerMesh);playerMesh=buildPlayerMesh();if(playerMesh)scene.add(playerMesh);return !!playerMesh;},
     nextFloorQA:()=>{depth++;genLevel(depth);return depth;},
     getDepthQA:()=>depth,

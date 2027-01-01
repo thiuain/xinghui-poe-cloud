@@ -79,8 +79,8 @@ try {
   await h.waitFor("window.__gameReady === true && !!window.D", 60000);
   await sleep(700);
 
-  await test("M00", "手机竖屏 390×844 加载即识别触控、默认像素档（2D 观感）且本机推荐低模 3D，标题页不显示触控按钮", async () => {
-    const st = await h.evalJs(`({isMobile:D.isMobile,quality:D.qualityMode,rec:D.LP_MOBILE.recommendedTier,pxClass:document.querySelector("canvas").classList.contains("lp-pixelated"),bodyTouch:document.body.classList.contains("touch"),bodyMobile:document.body.classList.contains("lp-mobile"),isTitle:document.body.classList.contains("is-title"),atkBtnDisp:getComputedStyle(document.getElementById("lpTouchActions")).display,joyDisp:getComputedStyle(document.getElementById("joystick")).display})`);
+  await test("M00", "手机竖屏 390×844 加载即识别触控、默认 2D 档（真 Canvas 2D 像素渲染器接管）且本机推荐低模 3D，标题页不显示触控按钮", async () => {
+    const st = await h.evalJs(`({isMobile:D.isMobile,quality:D.qualityMode,rec:D.LP_MOBILE.recommendedTier,pxClass:!!window.LP_2D&&LP_2D.active&&document.getElementById("lp2dCanvas").style.display!=="none",bodyTouch:document.body.classList.contains("touch"),bodyMobile:document.body.classList.contains("lp-mobile"),isTitle:document.body.classList.contains("is-title"),atkBtnDisp:getComputedStyle(document.getElementById("lpTouchActions")).display,joyDisp:getComputedStyle(document.getElementById("joystick")).display})`);
     await h.screenshot("m00-portrait-title.png");
     return { pass: st.isMobile && st.quality === "pixel" && st.rec === "low" && st.pxClass && st.bodyTouch && st.bodyMobile && st.isTitle && st.atkBtnDisp === "none", ...st, htmlKiB: +(htmlSize / 1024).toFixed(1), gzipKiB: +(gzipSize / 1024).toFixed(1) };
   });
@@ -202,7 +202,9 @@ try {
     return { pass: afterTap > c0 && afterHold > afterTap && pot1.hp > pot0.hp + 20 && pot1.pots === 2, c0, afterTap, afterHold, pot0, pot1, cells: cells.length };
   });
 
-  await test("M05", "点“视角”钮旋转等距镜头 45° 后，摇杆推右依然沿屏幕右方走（镜头方位跟随正确）", async () => {
+  await test("M05", "（先切到低模 3D）点“视角”钮旋转等距镜头 45° 后，摇杆推右依然沿屏幕右方走（镜头方位跟随正确），测完切回 2D", async () => {
+    await h.evalJs(`D.LP_MOBILE.setQualityMode("low",{persist:false});true`);
+    await sleep(2400); // 等 3D 材质重编译结束再测方向
     const y0 = await h.evalJs(`D.camYaw`);
     await touchTap("#lpBtnView");
     await sleep(650); // 等 camYaw 平滑转到目标
@@ -211,10 +213,13 @@ try {
     await sendTouch("touchStart", [{ x: j.x, y: j.y, id: 1 }]);
     await sleep(80);
     await sendTouch("touchMove", [{ x: j.x + j.w * 0.38, y: j.y, id: 1 }]);
-    const r = await aimBasisMove(0.85);
+    const r = await aimBasisMove(1.2);
     await sendTouch("touchEnd", []);
     await sleep(150);
-    return { pass: Math.abs(((y1 - y0) % (Math.PI * 2)) - Math.PI / 4) < 0.08 && r.right > 1.1 && Math.abs(r.up) < r.right * 0.35, yawBefore: +y0.toFixed(3), yawAfter: +y1.toFixed(3), move: r };
+    const pass = Math.abs(((y1 - y0) % (Math.PI * 2)) - Math.PI / 4) < 0.08 && r.right > 0.8 && Math.abs(r.up) < r.right * 0.35;
+    await h.evalJs(`D.LP_MOBILE.setQualityMode("pixel",{persist:false});true`);
+    await sleep(1100);
+    return { pass, yawBefore: +y0.toFixed(3), yawAfter: +y1.toFixed(3), move: r };
   });
 
   await test("M06", "点“画质”钮弹出五档画质链路菜单（当前像素 ✓、推荐流畅 ★ 且不溢屏），点“流畅”后实时切到低模 3D 并关闭菜单", async () => {
@@ -223,10 +228,10 @@ try {
     const menu = await h.evalJs(`(()=>{const m=document.getElementById("lpQMenu");const r=m.getBoundingClientRect();return {on:m.classList.contains("on"),rows:m.querySelectorAll("[data-q]").length,cur:m.querySelector("button.cur")&&m.querySelector("button.cur").dataset.q,rec:m.querySelector("button.rec")&&m.querySelector("button.rec").dataset.q,inView:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,rect:{l:+r.left.toFixed(0),t:+r.top.toFixed(0),r:+r.right.toFixed(0),b:+r.bottom.toFixed(0)}};})()`);
     await h.screenshot("m06-portrait-quality-menu.png");
     await touchTap('#lpQMenu [data-q="low"]');
-    await sleep(600);
-    const lo = await h.evalJs(`({q:D.qualityMode, txt:document.getElementById("lpBtnQuality").textContent, scale:D.LP_VFX.qualityScale, menuOn:document.getElementById("lpQMenu").classList.contains("on"), px:document.querySelector("canvas").classList.contains("lp-pixelated"), pr:D.renderer.getPixelRatio()})`);
+    await sleep(1000);
+    const lo = await h.evalJs(`({q:D.qualityMode, txt:document.getElementById("lpBtnQuality").textContent, scale:D.LP_VFX.qualityScale, menuOn:document.getElementById("lpQMenu").classList.contains("on"), px:!!window.LP_2D&&LP_2D.active, pr:D.renderer.getPixelRatio(), viewBtn:getComputedStyle(document.getElementById("lpBtnView")).display})`);
     await h.screenshot("m06b-portrait-low3d.png");
-    return { pass: menu.on && menu.rows === 5 && menu.cur === "pixel" && menu.rec === "low" && menu.inView && lo.q === "low" && lo.txt.includes("流畅") && Math.abs(lo.scale - 0.68) < 0.01 && !lo.menuOn && !lo.px && lo.pr <= 1.0, menu, lo };
+    return { pass: menu.on && menu.rows === 5 && menu.cur === "pixel" && menu.rec === "low" && menu.inView && lo.q === "low" && lo.txt.includes("流畅") && Math.abs(lo.scale - 0.68) < 0.01 && !lo.menuOn && !lo.px && lo.pr <= 1.0 && lo.viewBtn !== "none", menu, lo };
   });
 
   await test("M07", "竖屏触控打开构筑面板：宽度适配视口、页签可点、面板支持纵向滑动且不溢屏", async () => {

@@ -913,10 +913,11 @@ import * as POE_AUTO from "./lp-poe-auto.js";`);
 
 
 
-  /* ---- 20. 画质链路：硬件检测 + 五档（像素/性能/流畅/标准/高清）实时切换 + 软渲染降载 ---- */
+  /* ---- 20. 画质链路：硬件检测 + 五档（2D/性能/流畅/标准/高清）实时切换 + 软渲染降载 ---- */
+  // 2D 档 = 真 Canvas 2D 像素渲染器（lp-2d.js），与 3D 共用玩法/UI/存档；切换带像素溶解过渡
   rep(`import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';`,
 `import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
-import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';`);
+import {LP_2D} from "./lp-2d.js";`);
 
   rep(`  renderer.info.autoReset=false;
   renderer.setPixelRatio(LP_MOBILE.qualityMode==="low"?Math.min(1.1,window.devicePixelRatio||1):Math.min(1.6,window.devicePixelRatio||1));`,
@@ -930,17 +931,14 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';`);
     window.__gpuClass=window.__softGL?"soft":(/nvidia|geforce|rtx|radeon|apple m[0-9]/.test(_rl)?"discrete":/intel|uhd|iris|arc|adreno|mali|powervr|apple gpu/.test(_rl)?"igp":"unknown");
   }catch(_e){window.__softGL=false;window.__gpuClass="unknown";}
   LP_MOBILE.resolveQuality();
-  // 各档像素比。像素档按“整倍数最近邻放大”取整：每个游戏像素占整数个设备像素，边缘才干净、不抖
+  // 各档像素比。2D 档不渲染 WebGL，只保留小缓冲；其余档按设备像素比分档
   window.lpEffectivePixelRatio=function(mode){
     mode=LP_MOBILE.TIERS[mode]?mode:"low";
     const _pxq=+(QS.get("pxratio")||0);
     if(_pxq>0.2&&_pxq<=2)return _pxq;
     const dpr=window.devicePixelRatio||1;
     if(window.__softGL)return {pixel:0.34,perf:0.4,low:0.5,standard:0.6,high:0.7}[mode];
-    if(mode==="pixel"){
-      const devW=Math.max(1,Math.round(VW*dpr)),k=Math.max(1,Math.round(devW/(LP_MOBILE.isMobile?280:480)));
-      return Math.max(1,Math.floor(devW/k))/VW;
-    }
+    if(mode==="pixel")return 0.5;
     if(mode==="high")return Math.min(1.6,Math.max(1.5,dpr)); // 低 dpr 显示器上做 1.5× 超采样，和标准档拉开差距
     if(mode==="standard")return Math.min(1.0,Math.max(0.75,dpr));
     if(mode==="perf")return Math.min(0.6,Math.max(0.4,dpr*0.5));
@@ -948,44 +946,17 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';`);
   };
   // 统一绘制路径：有任何启用的后处理就走 composer，否则直连渲染省开销（FX 面板手动开关后也会同步）
   window.lpSyncDrawPath=function(){
-    renderer.__directDraw=!FX.bloom&&!FX.ao&&!(window.__lpPixelPass&&window.__lpPixelPass.enabled);
+    renderer.__directDraw=!FX.bloom&&!FX.ao;
   };
-  // 后处理开关 + 像素放大样式，全部按档位配置表驱动
+  // 后处理开关 + 2D 渲染器切换，全部按档位配置表驱动（运行时切换走像素溶解过渡，遮住首帧重建）
   window.lpApplyLowPostFx=function(mode){
     const t=LP_MOBILE.tier(mode);
     FX.bloom=!!t.bloom;if(fxState.bloomPass)fxState.bloomPass.enabled=FX.bloom;
     FX.ao=!!t.ao&&!LP_MOBILE.isMobile;if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
-    if(window.__lpPixelPass){window.__lpPixelPass.enabled=!!t.pixel;const sz=renderer.getDrawingBufferSize(new THREE.Vector2());window.__lpPixelPass.uniforms.uTexel.value.set(1/Math.max(1,sz.x),1/Math.max(1,sz.y));}
     window.lpSyncDrawPath();
-    if(renderer.domElement)renderer.domElement.classList.toggle("lp-pixelated",!!t.pixel);
+    LP_2D.setActive(!!t.pixel,{animate:true});
   };
   renderer.setPixelRatio(window.lpEffectivePixelRatio(LP_MOBILE.qualityMode));`)
-
-  rep(`  composer.addPass(new OutputPass());`,
-`  composer.addPass(new OutputPass());
-  // 像素档：低分辨率渲染 → 0.5 像素软采样（吃掉贴图单像素碎噪，保留硬边）→ 色阶量化 + 轻微有序抖动 → CSS 最近邻放大
-  window.__lpPixelPass=new ShaderPass({
-    uniforms:{tDiffuse:{value:null},uLevels:{value:10},uDither:{value:0.2},uTexel:{value:new THREE.Vector2(1/480,1/270)}},
-    vertexShader:"varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-    fragmentShader:[
-      "uniform sampler2D tDiffuse;uniform float uLevels;uniform float uDither;uniform vec2 uTexel;varying vec2 vUv;",
-      "float bayer2(vec2 a){a=floor(a);return fract(a.x/2.0+a.y*a.y*0.75);}",
-      "void main(){",
-      "  vec2 o=uTexel*0.5;",
-      "  vec3 c=texture2D(tDiffuse,vUv).rgb*0.5;",
-      "  c+=texture2D(tDiffuse,vUv+vec2(o.x,o.y)).rgb*0.125;",
-      "  c+=texture2D(tDiffuse,vUv+vec2(-o.x,o.y)).rgb*0.125;",
-      "  c+=texture2D(tDiffuse,vUv+vec2(o.x,-o.y)).rgb*0.125;",
-      "  c+=texture2D(tDiffuse,vUv+vec2(-o.x,-o.y)).rgb*0.125;",
-      "  float b=bayer2(0.5*gl_FragCoord.xy)*0.25+bayer2(gl_FragCoord.xy);",
-      "  c+=(b-0.47)*uDither/uLevels;",
-      "  c=floor(c*uLevels+0.5)/uLevels;",
-      "  gl_FragColor=vec4(c,1.0);",
-      "}"
-    ].join("\\n")
-  });
-  window.__lpPixelPass.enabled=false;
-  composer.addPass(window.__lpPixelPass);`);
 
   rep(`window.addEventListener("resize",()=>{
   VW=window.innerWidth;VH=window.innerHeight;
@@ -997,6 +968,7 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';`);
   camera.aspect=VW/VH;camera.updateProjectionMatrix();
   if(window.lpEffectivePixelRatio){const pr=window.lpEffectivePixelRatio(LP_MOBILE.qualityMode);renderer.setPixelRatio(pr);if(composer.setPixelRatio)composer.setPixelRatio(pr);}
   renderer.setSize(VW,VH);composer.setSize(VW,VH);
+  if(LP_2D.active)LP_2D.resize();
 });`);
 
   rep(`  if(fxState.aoPass)fxState.aoPass.enabled=FX.ao;
@@ -1041,6 +1013,63 @@ import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';`);
   // 测试钩子：暴露 composer（校验后处理缓冲与画布像素比一致）
   rep(`get renderer(){return renderer},get camera(){return camera},`,
       `get renderer(){return renderer},get camera(){return camera},get composer(){return composer},`)
+
+  /* ---- 21. 真 2D 渲染器接线：renderFrame / pickWorld / 摇杆方向 / 装饰暴露 / 初始化 ---- */
+  // 主渲染：2D 档直接交给 Canvas 2D 渲染器，跳过 3D 场景更新（WebGL 不出帧、零 GPU 占用）
+  rep(`function renderFrame(dt,time){
+  frameGuardTick();`,
+`function renderFrame(dt,time){
+  frameGuardTick();
+  if(LP_2D.active){shake=Math.max(0,shake-dt*1.4);updateParticles(dt);updateEmbers(dt,time);updateFX(dt);LP_2D.render(dt,time,shake);return;}`);
+  // 输入拾取：2D 档按像素相机换算
+  rep(`function pickWorld(e){
+  const r=cv.getBoundingClientRect();`,
+`function pickWorld(e){
+  if(LP_2D.active)return LP_2D.pickWorld(e);
+  const r=cv.getBoundingClientRect();`);
+  // 摇杆 / 方向：2D 档屏幕方向即世界方向
+  rep(`    screenToWorldDir:(dx,dy)=>{
+      const e=camera.matrixWorld.elements;`,
+`    screenToWorldDir:(dx,dy)=>{
+      if(LP_2D.active)return{x:dx,y:dy};
+      const e=camera.matrixWorld.elements;`);
+  rep(`    screenToWorldDir:(dx,dy)=>{const e=camera.matrixWorld.elements;`,
+      `    screenToWorldDir:(dx,dy)=>{if(LP_2D.active)return{x:dx,y:dy};const e=camera.matrixWorld.elements;`);
+  // 摇杆直控移动：2D 档屏幕方向即世界方向（不再按等距相机矩阵换算）
+  rep(`      const e=camera.matrixWorld.elements;
+      let rx=e[0],rz=e[2];const rl=Math.hypot(rx,rz)||1;rx/=rl;rz/=rl;
+      let fx=-e[8],fz=-e[10];const fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
+      const nxr=(rx*joy.dx-fx*joy.dy)/len,nzr=(rz*joy.dx-fz*joy.dy)/len;`,
+`      let nxr,nzr;
+      if(LP_2D.active){nxr=joy.dx/len;nzr=joy.dy/len;}
+      else{
+        const e=camera.matrixWorld.elements;
+        let rx=e[0],rz=e[2];const rl=Math.hypot(rx,rz)||1;rx/=rl;rz/=rl;
+        let fx=-e[8],fz=-e[10];const fl=Math.hypot(fx,fz)||1;fx/=fl;fz/=fl;
+        nxr=(rx*joy.dx-fx*joy.dy)/len;nzr=(rz*joy.dx-fz*joy.dy)/len;
+      }`);
+  // 键盘 WASD：2D 档屏幕方向即世界方向（W = 上 = -y）
+  rep(`  const wxv=rx*ix+fx*iy,wzv=rz*ix+fz*iy,l=Math.hypot(wxv,wzv)||1;
+  return{x:wxv/l,y:wzv/l};`,
+`  if(LP_2D.active)return{x:ix/(Math.hypot(ix,iy)||1),y:-iy/(Math.hypot(ix,iy)||1)};
+  const wxv=rx*ix+fx*iy,wzv=rz*ix+fz*iy,l=Math.hypot(wxv,wzv)||1;
+  return{x:wxv/l,y:wzv/l};`);
+  // 场景装饰（桶/木箱/宝箱/碎石/金币堆）位置暴露给 2D 渲染器
+  rep(`  placePropGroup("coin_stack_medium",coins,false,0xffd24a);
+}`,
+`  placePropGroup("coin_stack_medium",coins,false,0xffd24a);
+  window.__lpDecor={barrels,crates,chests,rubble,coins};
+}`);
+  // 初始化：WebGL 画布就位后挂 2D 渲染器，再按当前档位决定是否启用
+  rep(`  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(LP_MOBILE.qualityMode);
+  else if(LP_MOBILE.qualityMode==="low")`,
+`  LP_2D.init({cv3d:cv,state:()=>({player,monsters,minions,drops,projectiles,floaters,corpses,grounds,delayedFalls,grid,explored,MW,MH,stairs,bossAlive,torchLights,props,RARITY,gameState})});
+  window.LP_2D=LP_2D;
+  if(window.lpApplyLowPostFx)window.lpApplyLowPostFx(LP_MOBILE.qualityMode);
+  else if(LP_MOBILE.qualityMode==="low")`);
+  // 测试钩子
+  rep(`    get projectiles(){return projectiles},get gameState(){return gameState},`,
+      `    get projectiles(){return projectiles},get gameState(){return gameState},twoD:()=>LP_2D,`)
 
 
 

@@ -5,7 +5,7 @@ import { LP_VFX } from "./lp-vfx.js";
 // 画质链路：同一游戏 / 同一套逻辑与 UI，五档实时切换（像素 → 性能 → 流畅 → 标准 → 高清）
 // 像素档 = 低分辨率渲染 + 最近邻放大 + 色阶量化/抖动，UI 仍是 DOM 不受影响
 const TIERS = {
-  pixel:    { label: "像素", hint: "2D 像素观感 · 最省电", bloom: false, ao: false, shadow: false, vfx: 0.5,  pixel: true  },
+  pixel:    { label: "2D", hint: "像素俯视渲染 · 手机默认", bloom: false, ao: false, shadow: false, vfx: 0.5,  pixel: true  },
   perf:     { label: "性能", hint: "低模 3D · 最低开销",   bloom: false, ao: false, shadow: false, vfx: 0.55, pixel: false },
   low:      { label: "流畅", hint: "低模 3D · 手机推荐",   bloom: false, ao: false, shadow: false, vfx: 0.68, pixel: false },
   standard: { label: "标准", hint: "3D 阴影 + 辉光",       bloom: true,  ao: false, shadow: true,  vfx: 0.85, pixel: false },
